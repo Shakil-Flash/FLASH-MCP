@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FLASH MCP Bridge",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Attach FLASH MCP directly to your already-open, logged-in Chrome tabs with zero launch flags.",
   "permissions": [
     "debugger",

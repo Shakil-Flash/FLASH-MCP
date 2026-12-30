@@ -6,7 +6,10 @@ import { loadConfig, getDefaultDataDir } from './config/loader.js';
 import type { FlashConfigPatch, OutputFormat, PerformanceProfile, ToolPreset } from './config/schema.js';
 import { ensureExtensionBridgeRunning, startExtensionBridge } from './bridge/server.js';
 import { startStandaloneDashboard } from './dashboard/server.js';
+import { winInputHelper } from './actions/win-helper.js';
 import { discoverBrowsers } from './engine/browser-finder.js';
+import { discoverBrowserProfiles } from './engine/profiles.js';
+import { listVaultEntries } from './state/vault.js';
 import { runMacro } from './macro/runner.js';
 import { FlashRuntime } from './mcp/runtime.js';
 import { startHttpServer } from './transports/http.js';
@@ -163,12 +166,31 @@ Options:
 }
 
 async function runDoctor(flags: ParsedArgs['flags']): Promise<void> {
-  const { config, sources } = loadConfig({
+  const loaded = loadConfig({
     configPath: strFlag(flags, 'config'),
     overrides: buildOverrides(flags),
   });
+  const { config, sources, envKeys, overrideKeys } = loaded;
   const browsers = discoverBrowsers(config.browser.executablePath);
+  const profiles = discoverBrowserProfiles();
   const dataDir = config.plugins.dataDir ?? getDefaultDataDir();
+
+  let bridgeHealth: Record<string, unknown> | null = null;
+  try {
+    const res = await fetch('http://127.0.0.1:3849/health', { signal: AbortSignal.timeout(500) });
+    if (res.ok) bridgeHealth = (await res.json()) as Record<string, unknown>;
+  } catch {
+    bridgeHealth = { ok: false, note: 'Not running (auto-starts during serve)' };
+  }
+
+  let winHelper: Record<string, unknown> | undefined;
+  if (process.platform === 'win32' && flags.probe === true) {
+    try {
+      winHelper = await winInputHelper.call('ping');
+    } catch (err) {
+      winHelper = { ok: false, error: (err as Error).message };
+    }
+  }
 
   const report: Record<string, unknown> = {
     name: FLASH_MCP_DISPLAY_NAME,
@@ -176,11 +198,19 @@ async function runDoctor(flags: ParsedArgs['flags']): Promise<void> {
     node: process.version,
     platform: `${process.platform}-${process.arch}`,
     configSources: sources,
+    envOverrideKeys: envKeys,
+    cliOverrideKeys: overrideKeys,
     dataDir,
     profile: config.performance.profile,
+    cursorMode: config.performance.cursorMode,
     toolPreset: config.tools.preset,
     transport: config.transport.type,
     browsers,
+    profileCount: profiles.length,
+    profiles: profiles.map((p) => `${p.browser}: ${p.displayName} (${p.profileDir})`),
+    bridgeHealth,
+    vaultEntries: listVaultEntries().length,
+    ...(winHelper ? { winHelper } : {}),
   };
 
   if (flags.probe === true && browsers.length > 0) {

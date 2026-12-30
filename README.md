@@ -1,18 +1,19 @@
-# FLASH MCP
+# FLASH MCP v2.0
 
-Ultra-fast, deeply customizable, **CDP-first** Browser MCP server for AI agents.
+Ultra-fast, deeply customizable, **CDP-first** Browser + **Native Windows Desktop** MCP server for AI agents.
 
 Built on raw Chrome DevTools Protocol over persistent WebSockets with only **3 runtime dependencies** (`@modelcontextprotocol/sdk`, `zod`, `ws`) — zero Playwright wrapper overhead.
 
-## Highlights
+## Highlights (v2.0)
 
-- **Blazingly fast CDP Engine** — Direct multiplexed WebSocket client, parallel AX+DOM snapshot capture, persistent profiles, auto-discovery of Chrome / Edge / Brave / Playwright Chromium, and attach-to-existing-browser mode (`--cdp-url` / `--port`).
-- **70–95% Fewer Tokens** — Fused semantic snapshots (`compact`, `interactive`, `full`, `a11y`, `markdown`, `json`) with dual-keyed stable `@eN` refs (`backendDOMNodeId` + semantic auto-heal), incremental **diff snapshots**, and inline post-action deltas in **1 round-trip**.
-- **Turbo Macro DAG Engine (`flash_macro`)** — Execute multi-step workflows with `if`/`else`, `repeat`, `for_each`, `{{vars}}`, retries, assertions, and extractions in a single MCP tool call. Auto-records action history into replayable saved macros (`save_from_history`).
-- **Deep DevTools & Network Control** — Ring-buffered console/exceptions/network logs, redacted headers, response body inspection, **HAR 1.2 export**, CDP `Fetch` rule engine (block categories/globs, mock responses, header rewriting), Core Web Vitals, and **zero-dep in-browser Canvas visual pixel diff**.
-- **Deeply Customizable** — Layered Zod-validated config (`defaults < ~/.flash-mcp/config.json < flash-mcp.config.json < env < CLI flags < runtime hot-patch`), tool presets (`core` / `standard` / `full`), performance presets (`turbo` / `balanced` / `faithful`), and ESM plugin SDK (custom tools, lifecycle hooks, site adapters, macros).
-- **Security Guardrails** — Domain allow/deny lists, private network SSRF guard, `readOnly` mode, `allowEval` toggle, upload root sandboxing with symlink check, secret/header redaction, and rate limiting.
-- **Dual Transports** — `stdio` (strict stderr-only logging) and `Streamable HTTP` with optional Bearer token auth and `/health`.
+- **Blazingly fast CDP Engine** — Direct multiplexed WebSocket client, parallel AX+DOM snapshots, auto-start in-process extension bridge (`:3849`), and **Chrome/Brave/Edge profile launcher** (`list_profiles` / `launch_profile`).
+- **Native Windows Desktop Agent (`WinHelperDaemon` v2)** — Per-Monitor DPI v2 aware persistent daemon with strict allowlisted RPC (no `Invoke-Expression`): **`flash_mouse`**, **`flash_keyboard`** (full Unicode), **`flash_window`** (strict foreground verification), **`flash_screen`** (multi-monitor & region crop), and **`flash_ui`** (Windows UI Automation `@uN` refs).
+- **Persistent Glowing Cursor Modes** — `instant` / `fast` (non-blocking ~14ms typing!) / `demo` (slow visible glides) surviving page navigations via `Page.addScriptToEvaluateOnNewDocument`, plus optional safe cookie popup auto-dismisser.
+- **Smart Autonomous Recipes (`flash_auto`)** — `play_media` (filters out reviews/top-10 lists/Shorts), `site_audit` (desktop+mobile overflow, perf, heaviest assets, A11y/SEO, placeholder links, `/admin` probe), `deploy_check`, `human_handoff`, `download`, and `search_and_open`.
+- **Extension Workflow Recorder & DPAPI Session Vault** — One-click `● Record` in the MV3 extension popup (auto-redacting passwords/OTPs as `{{password}}` / `{{otp}}`) streaming into `/recordings`, plus `flash_storage` `vault_save` / `vault_load` encrypted with Windows DPAPI `CurrentUser` (AES-256-GCM fallback).
+- **70–95% Fewer Tokens** — Fused semantic snapshots with stable `@eN` refs, incremental diffs, inline post-action deltas, **Turbo Macro DAG engine**, HAR 1.2 export, Canvas visual diff, and **6 MCP Prompts**.
+- **Config Provenance & Security** — Layered Zod config separating `persistedConfig` from env/CLI overrides, atomic `.tmp → rename` saves, rename-safe parent-dir watcher, origin rules, SSRF guard, and prompt-injection sanitization.
+- **Dual Transports & CI** — `stdio` and `Streamable HTTP`, plus GitHub Actions CI validating syntax, types, builds, unit tests, and MCP JSON Schemas on Linux and Windows.
 
 ## Quick Start
 
@@ -47,8 +48,12 @@ node dist/cli.js serve --transport http --http-port 3847 --http-token my-secret
 | Preset | Tools |
 |---|---|
 | `core` (11) | `flash_auto`, `flash_navigate`, `flash_snapshot`, `flash_find`, `flash_act`, `flash_macro`, `flash_extract`, `flash_screenshot`, `flash_tabs`, `flash_debug`, `flash_fbm` |
-| `standard` (15, default) | `core` + `flash_network`, `flash_storage`, `flash_config`, `flash_export` |
-| `full` (21) | `standard` + `flash_mouse`, `flash_eval`, `flash_assert`, `flash_visual_diff`, `flash_browser`, `flash_batch_tabs` |
+| `standard` (15, default) | `core` + `flash_network`, `flash_storage` *(+ `vault_*`)*, `flash_config`, `flash_export` |
+| `full` (25 + plugins) | `standard` + `flash_browser` *(+ `list_profiles`, `launch_profile`)*, `flash_mouse`, `flash_keyboard`, `flash_window`, `flash_screen`, `flash_ui`, `flash_eval`, `flash_assert`, `flash_visual_diff`, `flash_batch_tabs` |
+
+## MCP Prompts
+
+`audit-site` · `verify-deploy` · `play-media` · `compare-tabs` · `desktop-task` · `record-workflow`
 
 ## Performance Profiles
 

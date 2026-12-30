@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { FLASH_MCP_NAME, FLASH_MCP_VERSION } from '../version.js';
+import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
 import type { FlashRuntime } from './runtime.js';
 import { registerAllTools } from './tools.js';
@@ -17,6 +18,7 @@ export function createFlashMcpServer(runtime: FlashRuntime): FlashMcpServerHandl
 
   const registeredTools = registerAllTools(server, runtime);
   registerResources(server, runtime);
+  registerPrompts(server);
 
   return { server, registeredTools };
 }
