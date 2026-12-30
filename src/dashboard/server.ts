@@ -69,7 +69,7 @@ export async function handleDashboardRequest(
       ok: true,
       config: runtime.config,
       defaults: DEFAULT_CONFIG,
-      configPath: path.resolve(process.cwd(), 'flash-mcp.config.json'),
+      configPath: runtime.getConfigFilePath(),
       plugins: runtime.plugins.listPlugins(),
     });
     return true;
@@ -93,7 +93,7 @@ export async function handleDashboardRequest(
       if (body.patch) {
         await runtime.updateConfig(body.patch);
       }
-      const targetPath = path.resolve(body.configPath || path.join(process.cwd(), 'flash-mcp.config.json'));
+      const targetPath = path.resolve(body.configPath || runtime.getConfigFilePath());
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       fs.writeFileSync(targetPath, `${JSON.stringify(runtime.config, null, 2)}\n`, 'utf8');
       sendJson(200, { ok: true, savedPath: targetPath, config: runtime.config });
@@ -195,7 +195,7 @@ export async function handleDashboardRequest(
       const patch = JSON.parse(fs.readFileSync(profilePath, 'utf8')) as FlashConfigPatch;
       const updated = await runtime.updateConfig(patch);
       if (body.save) {
-        const cfgPath = path.resolve(process.cwd(), 'flash-mcp.config.json');
+        const cfgPath = runtime.getConfigFilePath();
         fs.writeFileSync(cfgPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
       }
       sendJson(200, { ok: true, name: safeName, config: updated });
@@ -257,45 +257,57 @@ export async function handleDashboardRequest(
 
     sendEvent('state', buildDashboardState(runtime));
 
-    const timer = setInterval(() => {
-      sendEvent('state', buildDashboardState(runtime));
-    }, 1000);
-
-    const active = runtime.tabs.getActiveTabIfExists();
+    let boundTab: ReturnType<typeof runtime.tabs.getActiveTabIfExists> = null;
     let unsubFrame: (() => void) | undefined;
-    if (active) {
-      // Push one immediate snapshot frame so static pages appear right away
-      void active.session
+
+    const bindScreencast = (tab: ReturnType<typeof runtime.tabs.getActiveTabIfExists>) => {
+      if (tab === boundTab) return;
+      if (unsubFrame) {
+        unsubFrame();
+        unsubFrame = undefined;
+      }
+      if (boundTab && !boundTab.isDisposed) {
+        void boundTab.session.send('Page.stopScreencast').catch(() => undefined);
+      }
+      boundTab = tab;
+      if (!tab || tab.isDisposed) return;
+
+      void tab.session
         .send<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 60 })
         .then((shot) => {
           if (shot.data) {
             sendEvent('frame', {
               data: shot.data,
               metadata: {
-                deviceWidth: active.emulation.width ?? runtime.config.browser.viewport.width,
-                deviceHeight: active.emulation.height ?? runtime.config.browser.viewport.height,
+                deviceWidth: tab.emulation.width ?? runtime.config.browser.viewport.width,
+                deviceHeight: tab.emulation.height ?? runtime.config.browser.viewport.height,
               },
             });
           }
         })
         .catch(() => undefined);
 
-      unsubFrame = active.session.on('Page.screencastFrame', (params) => {
+      unsubFrame = tab.session.on('Page.screencastFrame', (params) => {
         const sessionId = Number(params.sessionId ?? 0);
-        void active.session.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
+        void tab.session.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
         sendEvent('frame', { data: params.data, metadata: params.metadata });
       });
-      void active.session
+      void tab.session
         .send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: 1024, maxHeight: 720, everyNthFrame: 2 })
         .catch(() => undefined);
-    }
+    };
+
+    bindScreencast(runtime.tabs.getActiveTabIfExists());
+
+    const timer = setInterval(() => {
+      const current = runtime.tabs.getActiveTabIfExists();
+      if (current !== boundTab) bindScreencast(current);
+      sendEvent('state', buildDashboardState(runtime));
+    }, 1000);
 
     req.once('close', () => {
       clearInterval(timer);
-      if (unsubFrame) unsubFrame();
-      if (active && !active.isDisposed) {
-        void active.session.send('Page.stopScreencast').catch(() => undefined);
-      }
+      bindScreencast(null);
     });
     return true;
   }

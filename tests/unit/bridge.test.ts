@@ -78,4 +78,104 @@ describe('Chrome Extension Bridge & MV3 Manifest', () => {
       await bridge.close();
     }
   });
+
+  it('aggregates multiple profiles, prioritizes attached tabs, isolates client IDs, and fails fast on disconnect', async () => {
+    const bridge = await startExtensionBridge({ port: 0 });
+    const extA = new WebSocket(bridge.bridgeWsUrl);
+    const extB = new WebSocket(bridge.bridgeWsUrl);
+    const cdp1 = new WebSocket(bridge.cdpWsUrl);
+    const cdp2 = new WebSocket(bridge.cdpWsUrl);
+
+    try {
+      await Promise.all([
+        new Promise<void>((r) => extA.once('open', () => r())),
+        new Promise<void>((r) => extB.once('open', () => r())),
+        new Promise<void>((r) => cdp1.once('open', () => r())),
+        new Promise<void>((r) => cdp2.once('open', () => r())),
+      ]);
+
+      // Profile A has 0 attached tabs; Profile B updates via bridge-state to 1 attached tab
+      extA.send(JSON.stringify({ type: 'bridge-hello', tabs: [] }));
+      extB.send(JSON.stringify({ type: 'bridge-hello', tabs: [] }));
+      extB.send(
+        JSON.stringify({
+          type: 'bridge-state',
+          tabs: [{ targetId: 'ext-target-2', sessionId: 'ext-tab-2', url: 'https://b.test/', title: 'B' }],
+        }),
+      );
+
+      extA.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.method === 'Target.getTargets') {
+          extA.send(
+            JSON.stringify({
+              id: msg.id,
+              result: {
+                targetInfos: [{ targetId: 'ext-target-1', type: 'page', url: 'https://a.test/', attached: false }],
+              },
+            }),
+          );
+        } else if (msg.method === 'Test.echo') {
+          extA.send(JSON.stringify({ id: msg.id, result: { from: 'A', tag: msg.params.tag } }));
+        }
+      });
+
+      extB.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.method === 'Target.getTargets') {
+          extB.send(
+            JSON.stringify({
+              id: msg.id,
+              result: {
+                targetInfos: [{ targetId: 'ext-target-2', type: 'page', url: 'https://b.test/', attached: true }],
+              },
+            }),
+          );
+        } else if (msg.method === 'Test.echo') {
+          setTimeout(() => {
+            extB.send(JSON.stringify({ id: msg.id, result: { from: 'B', tag: msg.params.tag } }));
+          }, 25);
+        } else if (msg.method === 'Test.hang') {
+          // Disconnect mid-command to verify fail-fast error
+          setTimeout(() => extB.close(), 20);
+        }
+      });
+
+      const waitMsg = (ws: WebSocket) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          ws.once('message', (raw) => resolve(JSON.parse(raw.toString())));
+        });
+
+      // 1. Target.getTargets aggregates both profiles and sorts attached:true first
+      const aggPromise = waitMsg(cdp1);
+      cdp1.send(JSON.stringify({ id: 1, method: 'Target.getTargets' }));
+      const agg = (await aggPromise) as { id: number; result: { targetInfos: Array<{ targetId: string; attached: boolean }> } };
+      expect(agg.id).toBe(1);
+      expect(agg.result.targetInfos).toHaveLength(2);
+      expect(agg.result.targetInfos[0].targetId).toBe('ext-target-2');
+      expect(agg.result.targetInfos[0].attached).toBe(true);
+
+      // 2. Concurrent colliding id=1 across two CDP clients route cleanly back to original senders
+      const p1 = waitMsg(cdp1);
+      const p2 = waitMsg(cdp2);
+      cdp1.send(JSON.stringify({ id: 1, method: 'Test.echo', sessionId: 'ext-tab-2', params: { tag: 'one' } }));
+      cdp2.send(JSON.stringify({ id: 1, method: 'Test.echo', params: { targetId: 'ext-target-1', tag: 'two' } }));
+      const [r1, r2] = (await Promise.all([p1, p2])) as Array<{ id: number; result: { from: string; tag: string } }>;
+      expect(r1).toEqual({ id: 1, result: { from: 'B', tag: 'one' } });
+      expect(r2).toEqual({ id: 1, result: { from: 'A', tag: 'two' } });
+
+      // 3. Extension disconnecting mid-command fails fast instead of hanging
+      const errPromise = waitMsg(cdp1);
+      cdp1.send(JSON.stringify({ id: 9, method: 'Test.hang', sessionId: 'ext-tab-2' }));
+      const errRes = (await errPromise) as { id: number; error?: { message: string } };
+      expect(errRes.id).toBe(9);
+      expect(errRes.error?.message).toMatch(/disconnected mid-command/i);
+    } finally {
+      cdp1.close();
+      cdp2.close();
+      extA.close();
+      extB.close();
+      await bridge.close();
+    }
+  });
 });

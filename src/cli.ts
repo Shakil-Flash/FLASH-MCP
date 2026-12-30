@@ -419,6 +419,10 @@ async function main(): Promise<void> {
       });
       const logger = createLogger({ level: config.logging.level, json: config.logging.json });
       const runtime = new FlashRuntime(config, logger);
+      if (configPath) {
+        runtime.setConfigFilePath(configPath);
+        if (flags.watch === true || config.watchConfig) runtime.enableConfigWatch(configPath);
+      }
       await runtime.initialize();
       const startUrl = strFlag(flags, 'url');
       if (startUrl) {
@@ -448,8 +452,9 @@ async function main(): Promise<void> {
       const logger = createLogger({ level: config.logging.level, json: config.logging.json });
       logger.debug('Loaded configuration', { sources });
       const runtime = new FlashRuntime(config, logger);
-      if (configPath && (flags.watch === true || config.watchConfig)) {
-        runtime.enableConfigWatch(configPath);
+      if (configPath) {
+        runtime.setConfigFilePath(configPath);
+        if (flags.watch === true || config.watchConfig) runtime.enableConfigWatch(configPath);
       }
       if (config.transport.type === 'http') {
         const handle = await startHttpServer(runtime);

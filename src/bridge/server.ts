@@ -34,18 +34,36 @@ export async function startExtensionBridge(options: {
   const token = options.token;
 
   let nextConnId = 1;
+  let nextRelayId = 1;
   const extConns = new Map<number, ExtConn>();
   const targetOwner = new Map<string, number>();
   const sessionOwner = new Map<string, number>();
-  const pendingOrigin = new Map<number, number>(); // cmdId -> extConnId
-  const pendingClient = new Map<number, WebSocket>(); // cmdId -> cdpClientWs
+  const pendingCalls = new Map<number, { extId: number; client: WebSocket; origId: number }>();
   const cdpClients = new Set<WebSocket>();
 
   // Track aggregated Target.getTargets calls
   const getTargetsAgg = new Map<
     number,
-    { client: WebSocket; remaining: number; targets: Record<string, unknown>[]; timer: NodeJS.Timeout }
+    {
+      client: WebSocket;
+      origId: number;
+      waitingExts: Set<number>;
+      targets: Record<string, unknown>[];
+      timer: NodeJS.Timeout;
+    }
   >();
+
+  function flushAgg(relayId: number): void {
+    const agg = getTargetsAgg.get(relayId);
+    if (!agg) return;
+    clearTimeout(agg.timer);
+    getTargetsAgg.delete(relayId);
+    // Deduplicate and prefer attached:true tabs first
+    const sorted = agg.targets.slice().sort((a, b) => Number(Boolean(b.attached)) - Number(Boolean(a.attached)));
+    if (agg.client.readyState === WebSocket.OPEN) {
+      agg.client.send(JSON.stringify({ id: agg.origId, result: { targetInfos: sorted } }));
+    }
+  }
 
   function openExtConns(): ExtConn[] {
     return Array.from(extConns.values()).filter((c) => c.ws.readyState === WebSocket.OPEN);
@@ -134,8 +152,14 @@ export async function startExtensionBridge(options: {
             ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
             return;
           }
-          if (parsed?.type === 'bridge-hello') {
+          if (parsed?.type === 'bridge-hello' || parsed?.type === 'bridge-state') {
             conn.tabCount = Array.isArray(parsed.tabs) ? parsed.tabs.length : 0;
+            if (Array.isArray(parsed.tabs)) {
+              for (const t of parsed.tabs as Array<{ targetId?: string; sessionId?: string }>) {
+                if (typeof t?.targetId === 'string') targetOwner.set(t.targetId, conn.id);
+                if (typeof t?.sessionId === 'string') sessionOwner.set(t.sessionId, conn.id);
+              }
+            }
             return;
           }
 
@@ -147,13 +171,9 @@ export async function startExtensionBridge(options: {
               if (typeof t.targetId === 'string') targetOwner.set(t.targetId, conn.id);
               agg.targets.push(t);
             }
-            agg.remaining -= 1;
-            if (agg.remaining <= 0) {
-              clearTimeout(agg.timer);
-              getTargetsAgg.delete(parsed.id);
-              if (agg.client.readyState === WebSocket.OPEN) {
-                agg.client.send(JSON.stringify({ id: parsed.id, result: { targetInfos: agg.targets } }));
-              }
+            agg.waitingExts.delete(conn.id);
+            if (agg.waitingExts.size === 0) {
+              flushAgg(parsed.id);
             }
             return;
           }
@@ -162,12 +182,16 @@ export async function startExtensionBridge(options: {
           if (typeof parsed?.id === 'number') {
             const res = parsed.result;
             if (res && typeof res.targetId === 'string') targetOwner.set(res.targetId, conn.id);
-            if (res && typeof res.sessionId === 'string') sessionOwner.set(res.sessionId, conn.id);
-            pendingOrigin.delete(parsed.id);
-            const targetClient = pendingClient.get(parsed.id);
-            pendingClient.delete(parsed.id);
-            if (targetClient && targetClient.readyState === WebSocket.OPEN) {
-              targetClient.send(text);
+            if (res && typeof res.sessionId === 'string') {
+              sessionOwner.set(res.sessionId, conn.id);
+              conn.tabCount = Math.max(conn.tabCount, Array.from(sessionOwner.values()).filter((id) => id === conn.id).length);
+            }
+            const pending = pendingCalls.get(parsed.id);
+            if (pending) {
+              pendingCalls.delete(parsed.id);
+              if (pending.client.readyState === WebSocket.OPEN) {
+                pending.client.send(JSON.stringify({ ...parsed, id: pending.origId }));
+              }
               return;
             }
           }
@@ -184,6 +208,26 @@ export async function startExtensionBridge(options: {
           extConns.delete(conn.id);
           for (const [tid, oid] of targetOwner) if (oid === conn.id) targetOwner.delete(tid);
           for (const [sid, oid] of sessionOwner) if (oid === conn.id) sessionOwner.delete(sid);
+          // Fail fast any in-flight commands targeting this disconnected extension
+          for (const [relayId, pending] of pendingCalls) {
+            if (pending.extId === conn.id) {
+              pendingCalls.delete(relayId);
+              if (pending.client.readyState === WebSocket.OPEN) {
+                pending.client.send(
+                  JSON.stringify({
+                    id: pending.origId,
+                    error: { code: -32000, message: 'Chrome Extension disconnected mid-command.' },
+                  }),
+                );
+              }
+            }
+          }
+          // Release any aggregated Target.getTargets waiting on this extension
+          for (const [relayId, agg] of Array.from(getTargetsAgg.entries())) {
+            if (agg.waitingExts.delete(conn.id) && agg.waitingExts.size === 0) {
+              flushAgg(relayId);
+            }
+          }
           options.logger?.info('FLASH MCP Chrome Extension disconnected', { connId: conn.id, total: extConns.size });
         });
       });
@@ -233,17 +277,13 @@ export async function startExtensionBridge(options: {
 
           // Aggregate Target.getTargets across all connected Chrome profiles
           if (msg && typeof msg.id === 'number' && msg.method === 'Target.getTargets' && list.length > 1) {
-            const reqId = msg.id;
-            const timer = setTimeout(() => {
-              const agg = getTargetsAgg.get(reqId);
-              if (!agg) return;
-              getTargetsAgg.delete(reqId);
-              if (agg.client.readyState === WebSocket.OPEN) {
-                agg.client.send(JSON.stringify({ id: reqId, result: { targetInfos: agg.targets } }));
-              }
-            }, 2500);
-            getTargetsAgg.set(reqId, { client: ws, remaining: list.length, targets: [], timer });
-            for (const c of list) c.ws.send(text);
+            const relayId = nextRelayId++;
+            const origId = msg.id;
+            const waitingExts = new Set(list.map((c) => c.id));
+            const timer = setTimeout(() => flushAgg(relayId), 2500);
+            getTargetsAgg.set(relayId, { client: ws, origId, waitingExts, targets: [], timer });
+            const outText = JSON.stringify({ ...msg, id: relayId });
+            for (const c of list) c.ws.send(outText);
             return;
           }
 
@@ -259,13 +299,24 @@ export async function startExtensionBridge(options: {
           }
 
           if (msg && typeof msg.id === 'number') {
-            pendingOrigin.set(msg.id, dest.id);
-            pendingClient.set(msg.id, ws);
+            const relayId = nextRelayId++;
+            pendingCalls.set(relayId, { extId: dest.id, client: ws, origId: msg.id });
+            dest.ws.send(JSON.stringify({ ...msg, id: relayId }));
+            return;
           }
           dest.ws.send(text);
         });
         ws.on('close', () => {
           cdpClients.delete(ws);
+          for (const [relayId, pending] of pendingCalls) {
+            if (pending.client === ws) pendingCalls.delete(relayId);
+          }
+          for (const [relayId, agg] of Array.from(getTargetsAgg.entries())) {
+            if (agg.client === ws) {
+              clearTimeout(agg.timer);
+              getTargetsAgg.delete(relayId);
+            }
+          }
         });
       });
       return;

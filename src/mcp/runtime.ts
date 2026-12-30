@@ -136,11 +136,19 @@ export class FlashRuntime {
     return this.tabs.ensureActiveTab();
   }
 
+  setConfigFilePath(configPath: string): void {
+    this.configFilePath = path.resolve(configPath);
+  }
+
+  getConfigFilePath(): string {
+    return this.configFilePath ?? path.resolve(process.cwd(), 'flash-mcp.config.json');
+  }
+
   enableConfigWatch(configPath: string): void {
-    this.configFilePath = configPath;
+    this.configFilePath = path.resolve(configPath);
     if (this.configWatcher) this.configWatcher.close();
     this.configWatcher = watchConfigFile(
-      configPath,
+      this.configFilePath,
       async () => {
         const { config } = loadConfig({ configPath: this.configFilePath });
         await this.updateConfig(config);
@@ -367,27 +375,35 @@ export class FlashRuntime {
     this.browser.getClient()?.setDefaultTimeout(this.config.performance.cdpTimeoutMs);
     this.resetIdleTimer();
 
-    // Sync active tabs' blocking settings if changed
-    const active = this.tabs.getActiveTabIfExists();
-    if (active && patch.performance) {
-      if (patch.performance.blockCategories !== undefined) {
-        active.blockedCategories = new Set(this.config.performance.blockCategories);
-      }
-      if (patch.performance.blockUrlPatterns !== undefined) {
-        active.blockedUrlPatterns = [...this.config.performance.blockUrlPatterns];
-      }
-      await syncTabInterception(active);
+    // Sync all open tabs' blocking settings if changed
+    if (patch.performance) {
+      const summaries = await this.tabs.listTabs();
+      await Promise.all(
+        summaries.map(async (s) => {
+          const tab = this.tabs.getTab(s.id);
+          if (patch.performance!.blockCategories !== undefined) {
+            tab.blockedCategories = new Set(this.config.performance.blockCategories);
+          }
+          if (patch.performance!.blockUrlPatterns !== undefined) {
+            tab.blockedUrlPatterns = [...this.config.performance.blockUrlPatterns];
+          }
+          await syncTabInterception(tab).catch(() => undefined);
+        }),
+      );
     }
     return this.config;
   }
 
   async applyPreset(preset: PerformanceProfile): Promise<FlashConfig> {
     this.config = applyPerformancePreset(this.config, preset);
-    const active = this.tabs.getActiveTabIfExists();
-    if (active) {
-      active.blockedCategories = new Set(this.config.performance.blockCategories);
-      await syncTabInterception(active);
-    }
+    const summaries = await this.tabs.listTabs();
+    await Promise.all(
+      summaries.map(async (s) => {
+        const tab = this.tabs.getTab(s.id);
+        tab.blockedCategories = new Set(this.config.performance.blockCategories);
+        await syncTabInterception(tab).catch(() => undefined);
+      }),
+    );
     return this.config;
   }
 

@@ -171,6 +171,7 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
             .send('Browser.setDownloadBehavior', {
               behavior: 'allow',
               downloadPath: runtime.config.security.downloadDir,
+              eventsEnabled: true,
             })
             .catch(() => undefined);
         }

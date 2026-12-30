@@ -15,16 +15,28 @@ const CATEGORY_RESOURCE_TYPES: Record<BlockCategory, string[]> = {
 let nextRuleNum = 1;
 
 export async function syncTabInterception(tab: FlashTab): Promise<void> {
+  if (tab.isDisposed) return;
+
+  const hasNonTrackerCategory = Array.from(tab.blockedCategories).some((c) => c !== 'tracker');
   const needsFetch =
     tab.networkRules.length > 0 ||
-    tab.blockedCategories.size > 0 ||
-    tab.blockedUrlPatterns.length > 0 ||
+    hasNonTrackerCategory ||
     Object.keys(tab.originHeaders).length > 0;
 
   // Bind handler once
   tab.requestInterceptorHook = async (params) => {
     await handlePausedRequest(tab, params);
   };
+
+  // Use native Chromium C++ Network.setBlockedURLs for pure URL/tracker blocking
+  // to avoid pausing every request through Node.js on heavy sites like YouTube/GitHub.
+  const nativeBlockedUrls = needsFetch
+    ? []
+    : [
+        ...tab.blockedUrlPatterns,
+        ...(tab.blockedCategories.has('tracker') ? TRACKER_URL_PATTERNS : []),
+      ];
+  await tab.session.send('Network.setBlockedURLs', { urls: nativeBlockedUrls }).catch(() => undefined);
 
   if (needsFetch && !tab.fetchEnabled) {
     await tab.session.send('Fetch.enable', {
@@ -68,6 +80,7 @@ export async function clearNetworkRules(tab: FlashTab): Promise<void> {
 }
 
 async function handlePausedRequest(tab: FlashTab, params: Record<string, unknown>): Promise<void> {
+  if (tab.isDisposed) return;
   const requestId = String(params.requestId ?? '');
   const req = (params.request ?? {}) as { url?: string; method?: string; headers?: Record<string, string> };
   const url = String(req.url ?? '');

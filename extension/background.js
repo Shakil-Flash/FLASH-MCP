@@ -60,8 +60,13 @@ function sendWs(payload) {
   }
 }
 
+function sendBridgeState() {
+  sendWs({ type: 'bridge-state', tabs: getStateSnapshot().attachedTabs });
+}
+
 function broadcastState() {
   chrome.runtime.sendMessage({ type: 'state-update', state: getStateSnapshot() }).catch(() => {});
+  sendBridgeState();
 }
 
 function getStateSnapshot() {
@@ -270,13 +275,15 @@ async function handleCdpCommand(msg) {
     }
 
     if (method === 'Target.createTarget') {
-      const created = await chrome.tabs.create({ url: params.url || 'about:blank', active: true });
+      const requestedUrl = params.url || 'about:blank';
+      const created = await chrome.tabs.create({ url: requestedUrl, active: true });
       if (!created.id) {
         replyErr('Failed to create Chrome tab');
         return;
       }
-      if (created.url && /^https?:/i.test(created.url)) {
-        await attachTab(created.id);
+      const targetUrl = created.url || created.pendingUrl || requestedUrl;
+      if (!/^(chrome|edge|devtools|chrome-extension):/i.test(targetUrl)) {
+        await attachTab(created.id).catch(() => undefined);
       }
       replyOk({ targetId: tabTargetId(created.id) });
       return;
