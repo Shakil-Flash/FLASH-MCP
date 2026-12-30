@@ -444,10 +444,10 @@ export async function executeAction(
       if (input.clearFirst) {
         await clearElementValue(tab, el.objectId);
       }
-      if (mode === 'human' || options.visualCursor) {
+      if (mode === 'human') {
         for (const ch of text) {
           await tab.session.send('Input.insertText', { text: ch });
-          await delay(mode === 'human' ? 26 + Math.floor(Math.random() * 34) : 16);
+          await delay(8 + Math.floor(Math.random() * 12));
         }
       } else {
         await tab.session.send('Input.insertText', { text });
@@ -623,9 +623,9 @@ async function clearElementValue(tab: FlashTab, objectId: string): Promise<void>
 }
 
 async function moveMouseHuman(tab: FlashTab, targetX: number, targetY: number): Promise<void> {
-  const startX = Math.max(0, targetX - 60);
-  const startY = Math.max(0, targetY - 40);
-  const steps = 6;
+  const startX = Math.max(0, targetX - 48);
+  const startY = Math.max(0, targetY - 32);
+  const steps = 4;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const ease = 1 - (1 - t) ** 2;
@@ -634,7 +634,7 @@ async function moveMouseHuman(tab: FlashTab, targetX: number, targetY: number): 
       x: Math.round(startX + (targetX - startX) * ease),
       y: Math.round(startY + (targetY - startY) * ease),
     });
-    await delay(10);
+    await delay(5);
   }
 }
 

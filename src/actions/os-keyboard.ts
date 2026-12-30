@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import { FlashError } from '../utils/errors.js';
+import { winInputHelper } from './win-helper.js';
 
 export type OsKeyboardAction = 'type' | 'press' | 'hotkey' | 'clear_and_type';
 
@@ -139,110 +139,8 @@ export function parseHotkeyChord(chord: string): ParsedChord {
   throw new FlashError('INVALID_INPUT', `Unsupported key "${keyName}" in "${chord}"`);
 }
 
-const WIN32_KEYBOARD_TYPE = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Threading;
-public static class FlashKeyboard {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct INPUT {
-    public uint type;
-    public INPUTUNION U;
-  }
-  [StructLayout(LayoutKind.Explicit)]
-  public struct INPUTUNION {
-    [FieldOffset(0)] public MOUSEINPUT mi;
-    [FieldOffset(0)] public KEYBDINPUT ki;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct MOUSEINPUT {
-    public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct KEYBDINPUT {
-    public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
-  }
-  const uint INPUT_KEYBOARD = 1;
-  const uint KEYEVENTF_KEYUP = 0x0002;
-  const uint KEYEVENTF_UNICODE = 0x0004;
-
-  [DllImport("user32.dll", SetLastError = true)]
-  public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
-
-  static INPUT MakeVk(ushort vk, bool up) {
-    INPUT inp = new INPUT();
-    inp.type = INPUT_KEYBOARD;
-    inp.U.ki.wVk = vk;
-    inp.U.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-    return inp;
-  }
-
-  static INPUT MakeUnicode(ushort scan, bool up) {
-    INPUT inp = new INPUT();
-    inp.type = INPUT_KEYBOARD;
-    inp.U.ki.wScan = scan;
-    inp.U.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
-    return inp;
-  }
-
-  public static void TapVk(ushort vk, int repeat) {
-    int count = Math.Max(1, Math.Min(100, repeat));
-    for (int i = 0; i < count; i++) {
-      INPUT[] seq = new INPUT[] { MakeVk(vk, false), MakeVk(vk, true) };
-      SendInput((uint)seq.Length, seq, Marshal.SizeOf(typeof(INPUT)));
-      if (count > 1) Thread.Sleep(18);
-    }
-  }
-
-  public static void PressChord(ushort[] mods, ushort vk) {
-    int len = mods.Length * 2 + 2;
-    INPUT[] seq = new INPUT[len];
-    int idx = 0;
-    for (int i = 0; i < mods.Length; i++) seq[idx++] = MakeVk(mods[i], false);
-    seq[idx++] = MakeVk(vk, false);
-    seq[idx++] = MakeVk(vk, true);
-    for (int i = mods.Length - 1; i >= 0; i--) seq[idx++] = MakeVk(mods[i], true);
-    SendInput((uint)seq.Length, seq, Marshal.SizeOf(typeof(INPUT)));
-  }
-
-  public static void TypeUnicode(string text, int delayMs) {
-    int sz = Marshal.SizeOf(typeof(INPUT));
-    foreach (char c in text) {
-      if (c == '\\r') continue;
-      if (c == '\\n') {
-        TapVk(0x0D, 1);
-      } else {
-        INPUT[] seq = new INPUT[] { MakeUnicode((ushort)c, false), MakeUnicode((ushort)c, true) };
-        SendInput(2, seq, sz);
-      }
-      if (delayMs > 0) Thread.Sleep(delayMs);
-    }
-  }
-}
-"@
-`;
-
 function runPowerShell(script: string, timeoutMs = 15000): Promise<string> {
-  if (process.platform !== 'win32') {
-    throw new FlashError('ACTION_FAILED', 'Real OS keyboard control currently supports Windows (win32) only.', {
-      hint: 'Use flash_act with action="type" or action="press" for cross-platform in-page typing.',
-    });
-  }
-  return new Promise((resolve, reject) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: timeoutMs, windowsHide: true },
-      (err, stdout, stderr) => {
-        if (err) {
-          reject(new FlashError('ACTION_FAILED', `OS keyboard command failed: ${stderr?.trim() || err.message}`));
-          return;
-        }
-        resolve(stdout.trim());
-      },
-    );
-  });
+  return winInputHelper.run(script, timeoutMs);
 }
 
 function toBase64Utf8(text: string): string {
@@ -255,7 +153,7 @@ function toBase64Utf8(text: string): string {
  * Always gated behind `security.allowDesktopControl`.
  */
 export async function executeOsKeyboard(input: OsKeyboardInput): Promise<Record<string, unknown>> {
-  const delayMs = Math.max(0, Math.min(300, Math.round(input.delayMs ?? 20)));
+  const delayMs = Math.max(0, Math.min(300, Math.round(input.delayMs ?? 0)));
   const repeat = Math.max(1, Math.min(100, Math.round(input.repeat ?? 1)));
 
   switch (input.action) {
@@ -268,14 +166,14 @@ export async function executeOsKeyboard(input: OsKeyboardInput): Promise<Record<
       const b64 = toBase64Utf8(text);
       const clearStep =
         input.action === 'clear_and_type'
-          ? `[FlashKeyboard]::PressChord([uint16[]]@(0x11), 0x41); Start-Sleep -Milliseconds 30; [FlashKeyboard]::TapVk(0x08, 1); Start-Sleep -Milliseconds 30;`
+          ? `[FlashKeyboard]::PressChord([uint16[]]@(0x11), 0x41); Start-Sleep -Milliseconds 20; [FlashKeyboard]::TapVk(0x08, 1); Start-Sleep -Milliseconds 20;`
           : '';
       const typeStep = text
         ? `$txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64}'));\n[FlashKeyboard]::TypeUnicode($txt, ${delayMs});`
         : '';
-      const enterStep = input.submit ? `Start-Sleep -Milliseconds 30; [FlashKeyboard]::TapVk(0x0D, 1);` : '';
+      const enterStep = input.submit ? `Start-Sleep -Milliseconds 15; [FlashKeyboard]::TapVk(0x0D, 1);` : '';
       const timeoutMs = Math.max(15000, Math.min(60000, text.length * (delayMs + 8) + 8000));
-      await runPowerShell(`${WIN32_KEYBOARD_TYPE}\n${clearStep}\n${typeStep}\n${enterStep}\nWrite-Output "OK"`, timeoutMs);
+      await runPowerShell(`${clearStep}\n${typeStep}\n${enterStep}\nWrite-Output "OK"`, timeoutMs);
       return {
         action: input.action,
         chars: text.length,
@@ -292,9 +190,9 @@ export async function executeOsKeyboard(input: OsKeyboardInput): Promise<Record<
       const modsLiteral = parsed.modifiers.length > 0 ? `@(${parsed.modifiers.join(',')})` : '@()';
       const cmd =
         parsed.modifiers.length > 0
-          ? `for ($i=0; $i -lt ${repeat}; $i++) { [FlashKeyboard]::PressChord([uint16[]]${modsLiteral}, ${parsed.keyVk}); if (${repeat} -gt 1) { Start-Sleep -Milliseconds 25 } }`
+          ? `for ($i=0; $i -lt ${repeat}; $i++) { [FlashKeyboard]::PressChord([uint16[]]${modsLiteral}, ${parsed.keyVk}); if (${repeat} -gt 1) { Start-Sleep -Milliseconds 15 } }`
           : `[FlashKeyboard]::TapVk(${parsed.keyVk}, ${repeat});`;
-      await runPowerShell(`${WIN32_KEYBOARD_TYPE}\n${cmd}\nWrite-Output "OK"`);
+      await runPowerShell(`${cmd}\nWrite-Output "OK"`);
       return {
         action: input.action,
         key: chordStr,

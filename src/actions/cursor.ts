@@ -98,9 +98,10 @@ export async function animateVisualCursor(
           const prevPill = placePill(prev.x, prev.y);
           const nextPill = placePill(tx, ty);
 
+          const durMs = Math.min(dur, 240);
           cur.style.opacity = '1';
-          cur.style.transitionDuration = dur + 'ms';
-          pill.style.transitionDuration = dur + 'ms';
+          cur.style.transitionDuration = durMs + 'ms';
+          pill.style.transitionDuration = durMs + 'ms';
           // Force initial position before moving on first spawn
           if (!window.__flashCursorPos) {
             cur.style.setProperty('--x', prev.x + 'px');
@@ -121,23 +122,24 @@ export async function animateVisualCursor(
               rip.style.left = tx + 'px';
               rip.style.top = ty + 'px';
               sr.appendChild(rip);
-              setTimeout(() => rip.remove(), 520);
-            }, Math.max(0, dur - 45));
+              setTimeout(() => rip.remove(), 420);
+            }, 35);
           }
           clearTimeout(host.__hideT);
           host.__hideT = setTimeout(() => {
             if (pill) pill.style.opacity = '0';
-          }, dur + 2000);
+          }, 1600);
           clearTimeout(host.__fadeCurT);
           host.__fadeCurT = setTimeout(() => {
             if (cur) cur.style.opacity = '0.35';
-          }, dur + 5000);
-          return new Promise((r) => setTimeout(() => r(true), Math.min(dur, 480)));
+          }, 4000);
+          // Return immediately so CSS animation plays smoothly without blocking MCP speed
+          return true;
         })(${JSON.stringify(CURSOR_ID)}, ${Math.round(target.x)}, ${Math.round(target.y)}, ${Boolean(target.click)}, ${JSON.stringify(target.label ?? '')}, ${dur})`,
         returnByValue: true,
-        awaitPromise: true,
+        awaitPromise: false,
       },
-      2000,
+      1200,
     )
     .catch(() => undefined);
 }
