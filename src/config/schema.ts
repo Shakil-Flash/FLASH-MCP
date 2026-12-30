@@ -5,6 +5,7 @@ export const ToolPresetSchema = z.enum(['core', 'standard', 'full']);
 export const OutputFormatSchema = z.enum(['compact-text', 'json', 'hybrid']);
 export const SnapshotModeSchema = z.enum(['compact', 'interactive', 'full', 'a11y', 'markdown', 'json']);
 export const InteractionModeSchema = z.enum(['fast', 'human']);
+export const CursorModeSchema = z.enum(['instant', 'fast', 'demo']);
 export const PostActionSnapshotSchema = z.enum(['none', 'diff', 'compact', 'interactive']);
 export const BlockCategorySchema = z.enum(['image', 'font', 'media', 'stylesheet', 'tracker', 'websocket']);
 
@@ -53,6 +54,8 @@ export const PerformanceConfigSchema = z.object({
   maxConcurrency: z.number().int().min(1).max(32).default(8),
   disableAnimations: z.boolean().default(false),
   visualCursor: z.boolean().default(true),
+  cursorMode: CursorModeSchema.default('fast'),
+  autoDismissPopups: z.boolean().default(false),
 });
 
 export const OriginRuleSchema = z.object({
@@ -153,6 +156,7 @@ export type ToolPreset = z.infer<typeof ToolPresetSchema>;
 export type OutputFormat = z.infer<typeof OutputFormatSchema>;
 export type SnapshotMode = z.infer<typeof SnapshotModeSchema>;
 export type InteractionMode = z.infer<typeof InteractionModeSchema>;
+export type CursorMode = z.infer<typeof CursorModeSchema>;
 export type PostActionSnapshot = z.infer<typeof PostActionSnapshotSchema>;
 export type BlockCategory = z.infer<typeof BlockCategorySchema>;
 

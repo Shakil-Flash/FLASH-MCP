@@ -42,6 +42,13 @@ import { FlashError } from '../utils/errors.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { formatError, formatSuccess, type ToolResponseMeta } from './format.js';
+import {
+  detectHumanHandoffWall,
+  runDeployCheck,
+  runSiteAudit,
+  scoreYouTubeCandidate,
+  type YouTubeCandidate,
+} from './recipes.js';
 import type { FlashRuntime } from './runtime.js';
 
 type ToolPayload = {
@@ -120,34 +127,80 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
   // 0. flash_auto (one-shot autonomous tasks with visible moving cursor!)
   register(
     'flash_auto',
-    'Autonomous one-shot browser tasks with visible moving mouse cursor: play a song on YouTube, download a file/link, or search and open the top result.',
+    'Autonomous one-shot browser tasks with visible moving mouse cursor: play_song, play_media (smart non-review ranking), download, search_and_open, site_audit, deploy_check, or human_handoff.',
     {
-      task: z.enum(['play_song', 'download', 'search_and_open']),
-      query: z.string().optional().describe('Song name or search query'),
-      url: z.string().optional().describe('Direct URL to download or open'),
+      task: z.enum(['play_song', 'play_media', 'download', 'search_and_open', 'site_audit', 'deploy_check', 'human_handoff']),
+      query: z.string().optional().describe('Song/drama/movie name or search query'),
+      url: z.string().optional().describe('Direct URL to download, audit, check, or open'),
+      expectedText: z.string().optional().describe('Optional text assertion for deploy_check'),
       target: z.string().optional().describe('Optional link/button selector to click for download'),
       newTab: z.boolean().default(true),
       tabId: z.string().optional(),
     },
     async (args) => {
-      runtime.guard.checkReadOnly(`auto:${args.task}`, true);
-      const tab = args.newTab && !args.tabId
+      const readOnlySafe = args.task === 'site_audit' || args.task === 'deploy_check' || args.task === 'human_handoff';
+      if (!readOnlySafe) runtime.guard.checkReadOnly(`auto:${args.task}`, true);
+      const tab = args.newTab && !args.tabId && args.task !== 'human_handoff'
         ? await runtime.tabs.createTab({ url: 'about:blank' })
         : await runtime.resolveTab(args.tabId);
+      const visualOn = runtime.config.performance.visualCursor && runtime.config.performance.cursorMode !== 'instant';
       const opts = {
-        defaultMode: runtime.config.performance.interactionMode,
+        defaultMode: runtime.config.performance.cursorMode === 'demo' ? 'human' as const : runtime.config.performance.interactionMode,
         defaultTimeoutMs: runtime.config.performance.actionTimeoutMs,
         stabilityMs: runtime.config.performance.autoWaitStabilityMs,
-        visualCursor: true,
+        visualCursor: visualOn,
       };
 
-      if (args.task === 'play_song') {
+      if (args.task === 'site_audit') {
+        if (!args.url) throw new FlashError('INVALID_INPUT', 'site_audit requires `url`');
+        const report = await runSiteAudit(runtime, tab, args.url);
+        return {
+          summary: `Site audit ${report.audit.score}/100 (A11y ${report.audit.a11yScore}, SEO ${report.audit.seoScore}, ${report.totalTransferKb} KB, ${report.placeholderLinks.length} placeholder link(s))`,
+          data: report,
+        };
+      }
+
+      if (args.task === 'deploy_check') {
+        if (!args.url) throw new FlashError('INVALID_INPUT', 'deploy_check requires `url`');
+        const check = await runDeployCheck(runtime, tab, args.url, args.expectedText);
+        return {
+          summary: `${check.ok ? 'PASS' : 'FAIL'}: ${check.url} (${check.httpStatus ?? 'n/a'}, ${check.loadMs}ms, ${check.consoleErrors.length} err)`,
+          data: check,
+        };
+      }
+
+      if (args.task === 'human_handoff') {
+        if (args.url) await runtime.navigate(tab, args.url, 'domcontentloaded');
+        const wall = await detectHumanHandoffWall(tab);
+        return {
+          summary: wall.blocked ? `Handoff needed (${wall.kind}): ${wall.reason}` : 'No login/CAPTCHA wall detected',
+          data: { tabId: tab.id, url: tab.url, ...wall },
+        };
+      }
+
+      if (args.task === 'play_song' || args.task === 'play_media') {
         const q = (args.query ?? '').trim();
-        if (!q) throw new FlashError('INVALID_INPUT', 'play_song requires `query`');
+        if (!q) throw new FlashError('INVALID_INPUT', `${args.task} requires \`query\``);
         const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
         await runtime.navigate(tab, searchUrl, 'domcontentloaded');
-        await waitForCondition(tab, { kind: 'selector', target: 'ytd-video-renderer a#video-title', state: 'visible' }, 12000);
-        await executeAction(tab, { action: 'click', target: 'ytd-video-renderer a#video-title' }, opts);
+        await waitForCondition(tab, { kind: 'selector', target: 'ytd-search ytd-video-renderer a#video-title', state: 'visible' }, 12000);
+        const candRes = await tab.session.send<{ result?: { value?: YouTubeCandidate[] } }>('Runtime.evaluate', {
+          expression: `Array.from(document.querySelectorAll('ytd-search ytd-video-renderer')).slice(0,10).map(v => ({
+            title: (v.querySelector('#video-title')?.textContent || '').trim(),
+            channel: (v.querySelector('#channel-name a')?.textContent || '').trim(),
+            meta: (v.querySelector('#metadata-line')?.textContent || '').replace(/\\s+/g, ' ').trim(),
+            href: v.querySelector('#video-title')?.getAttribute('href') || '',
+          })).filter(x => x.title && x.href)`,
+          returnByValue: true,
+        });
+        const scored = (candRes.result?.value ?? [])
+          .map((c) => scoreYouTubeCandidate(c, q))
+          .sort((a, b) => b.score - a.score);
+        const pick = scored[0];
+        const videoSel = pick
+          ? `ytd-search ytd-video-renderer a#video-title[href=${JSON.stringify(pick.href)}]`
+          : 'ytd-search ytd-video-renderer a#video-title';
+        await executeAction(tab, { action: 'click', target: videoSel }, opts);
         await waitForCondition(tab, { kind: 'selector', target: 'video', state: 'attached' }, 8000).catch(() => undefined);
         const stateRes = await tab.session
           .send<{ result?: { value?: { title?: string; url?: string; paused?: boolean } } }>('Runtime.evaluate', {
@@ -161,8 +214,8 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
           .catch(() => null);
         const info = stateRes?.result?.value ?? { url: tab.url, title: tab.title };
         return {
-          summary: `Playing "${info.title || q}"`,
-          data: { tabId: tab.id, ...info },
+          summary: `Playing "${info.title || pick?.title || q}"`,
+          data: { tabId: tab.id, ...info, picked: pick, runnerUps: scored.slice(1, 3) },
         };
       }
 

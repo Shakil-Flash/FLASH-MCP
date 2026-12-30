@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { dismissBenignPopups } from '../actions/popups.js';
 import { waitForCondition } from '../actions/waiter.js';
 import {
   applyConfigPatch,
@@ -287,6 +288,10 @@ export class FlashRuntime {
     tab.refs.clear();
     tab.lastSnapshot = null;
     tab.lastSnapshotByMode.clear();
+
+    if (this.config.performance.autoDismissPopups) {
+      await dismissBenignPopups(tab).catch(() => undefined);
+    }
 
     await this.plugins.runAfterNavigate(tab, tab.url);
 

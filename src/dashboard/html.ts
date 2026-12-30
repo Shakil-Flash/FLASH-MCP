@@ -253,6 +253,24 @@ export const DASHBOARD_HTML = `<!doctype html>
           </div>
           <div class="toggle-row">
             <div>
+              <strong>Cursor speed mode</strong>
+              <small>Instant (hidden), Fast (non-blocking glow), or Demo (slow visible glides)</small>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" data-cursor="instant">Instant</button>
+              <button type="button" data-cursor="fast">Fast</button>
+              <button type="button" data-cursor="demo">Demo</button>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <strong>Auto-dismiss cookie popups</strong>
+              <small>Safely close benign consent banners (never touches auth or payment modals)</small>
+            </div>
+            <input type="checkbox" class="switch" id="opt_popups">
+          </div>
+          <div class="toggle-row">
+            <div>
               <strong>Prompt-injection protection</strong>
               <small>Hide suspicious hidden text before returning snapshots to AI</small>
             </div>
@@ -340,6 +358,9 @@ function syncSettings(c) {
   $('opt_osMouse').checked = Boolean(c.security.allowDesktopControl);
   $('opt_trackers').checked = (c.performance.blockCategories || []).includes('tracker');
   $('opt_sanitize').checked = c.snapshot.sanitizePromptInjection !== false;
+  $('opt_popups').checked = Boolean(c.performance.autoDismissPopups);
+  const cm = c.performance.cursorMode || (c.performance.visualCursor === false ? 'instant' : 'fast');
+  document.querySelectorAll('[data-cursor]').forEach((b) => b.classList.toggle('active', b.dataset.cursor === cm));
   $('rawJson').value = JSON.stringify(c, null, 2);
 }
 
@@ -376,10 +397,13 @@ $('btnSave').addEventListener('click', async () => {
   if ($('opt_trackers').checked) cats.add('tracker');
   else cats.delete('tracker');
 
+  const activeCursor = document.querySelector('[data-cursor].active')?.dataset?.cursor || 'fast';
   const autoOn = $('opt_auto').checked;
   const patch = {
     performance: {
-      visualCursor: $('opt_cursor').checked,
+      visualCursor: $('opt_cursor').checked && activeCursor !== 'instant',
+      cursorMode: activeCursor,
+      autoDismissPopups: $('opt_popups').checked,
       blockCategories: Array.from(cats),
     },
     security: {
@@ -417,6 +441,14 @@ $('btnCopyExt').addEventListener('click', async () => {
   } catch {
     toast(text);
   }
+});
+
+document.querySelectorAll('[data-cursor]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-cursor]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    $('opt_cursor').checked = btn.dataset.cursor !== 'instant';
+  });
 });
 
 $('btnReloadPlugins').addEventListener('click', async () => {

@@ -1,3 +1,4 @@
+import { CURSOR_BOOTSTRAP_SCRIPT } from '../actions/cursor.js';
 import type { BlockCategory, FlashConfig } from '../config/schema.js';
 import type { CdpClient, CdpSession } from './cdp-client.js';
 import { RefStore } from '../snapshot/ref-store.js';
@@ -244,6 +245,13 @@ export class FlashTab {
               (document.head || document.documentElement).appendChild(s);
             })();`,
           })
+          .catch(() => undefined),
+      );
+    }
+    if (cfg.performance.visualCursor && cfg.performance.cursorMode !== 'instant') {
+      setupOps.push(
+        this.session
+          .send('Page.addScriptToEvaluateOnNewDocument', { source: CURSOR_BOOTSTRAP_SCRIPT })
           .catch(() => undefined),
       );
     }
