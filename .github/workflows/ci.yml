@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --check extension/background.js
+      - run: node --check extension/popup.js
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:unit
+      - name: Verify MCP Tool Schemas
+        shell: bash
+        run: |
+          node --input-type=module -e "
+            import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+            import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+            const t = new StdioClientTransport({ command: 'node', args: ['./dist/cli.js', 'serve', '--tools', 'full'] });
+            const c = new Client({ name: 'ci-schema-check', version: '1.0.0' });
+            await c.connect(t);
+            const { tools } = await c.listTools();
+            const bad = [];
+            for (const tool of tools) {
+              const name = 'mcp_flash-mcp_' + tool.name;
+              if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) bad.push(name + ': invalid name');
+              const s = JSON.stringify(tool.inputSchema || {});
+              for (const k of [String.fromCharCode(36) + 'ref', 'anyOf', 'oneOf']) {
+                if (s.includes(k)) bad.push(tool.name + ': contains ' + k);
+              }
+            }
+            console.log('Verified', tools.length, 'tools, issues:', bad.length);
+            await c.close();
+            if (bad.length > 0) { console.error(bad); process.exit(1); }
+          "

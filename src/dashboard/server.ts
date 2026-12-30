@@ -68,6 +68,9 @@ export async function handleDashboardRequest(
     sendJson(200, {
       ok: true,
       config: runtime.config,
+      persistedConfig: runtime.persistedConfig,
+      envKeys: runtime.envKeys,
+      overrideKeys: runtime.overrideKeys,
       defaults: DEFAULT_CONFIG,
       configPath: runtime.getConfigFilePath(),
       plugins: runtime.plugins.listPlugins(),
@@ -90,13 +93,16 @@ export async function handleDashboardRequest(
   if (p === '/dashboard/api/config/save' && req.method === 'POST') {
     try {
       const body = (await readJson(req)) as { configPath?: string; patch?: FlashConfigPatch };
-      if (body.patch) {
-        await runtime.updateConfig(body.patch);
-      }
       const targetPath = path.resolve(body.configPath || runtime.getConfigFilePath());
-      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      fs.writeFileSync(targetPath, `${JSON.stringify(runtime.config, null, 2)}\n`, 'utf8');
-      sendJson(200, { ok: true, savedPath: targetPath, config: runtime.config });
+      await runtime.savePersistedConfig(targetPath, body.patch);
+      sendJson(200, {
+        ok: true,
+        savedPath: targetPath,
+        config: runtime.config,
+        persistedConfig: runtime.persistedConfig,
+        envKeys: runtime.envKeys,
+        overrideKeys: runtime.overrideKeys,
+      });
     } catch (err) {
       sendJson(400, { ok: false, error: (err as Error).message });
     }
@@ -196,7 +202,7 @@ export async function handleDashboardRequest(
       const updated = await runtime.updateConfig(patch);
       if (body.save) {
         const cfgPath = runtime.getConfigFilePath();
-        fs.writeFileSync(cfgPath, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+        await runtime.savePersistedConfig(cfgPath, patch);
       }
       sendJson(200, { ok: true, name: safeName, config: updated });
     } catch (err) {

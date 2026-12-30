@@ -39,19 +39,19 @@ export class CdpClient {
   private constructor(
     ws: WebSocket,
     private defaultTimeoutMs: number,
-    private logger: Logger,
+    private logger?: Logger,
   ) {
     this.ws = ws;
     this.ws.on('message', (raw) => this.handleMessage(raw));
     this.ws.on('close', () => this.handleClose('CDP WebSocket closed'));
     this.ws.on('error', (err) => {
-      this.logger.warn('CDP socket error', { error: err.message });
+      this.logger?.warn('CDP socket error', { error: err.message });
     });
   }
 
   static async connect(
     wsUrl: string,
-    options: { timeoutMs?: number; logger: Logger },
+    options: { timeoutMs?: number; logger?: Logger } = {},
   ): Promise<CdpClient> {
     const timeoutMs = options.timeoutMs ?? 15000;
     const ws = new WebSocket(wsUrl, {
@@ -197,7 +197,7 @@ export class CdpClient {
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
     } catch (err) {
-      this.logger.warn('Malformed CDP frame', { error: (err as Error).message });
+      this.logger?.warn('Malformed CDP frame', { error: (err as Error).message });
       return;
     }
 
@@ -227,7 +227,7 @@ export class CdpClient {
           try {
             h(params, msg.sessionId);
           } catch (err) {
-            this.logger.warn(`CDP event handler error for ${msg.method}`, {
+            this.logger?.warn(`CDP event handler error for ${msg.method}`, {
               error: (err as Error).message,
             });
           }

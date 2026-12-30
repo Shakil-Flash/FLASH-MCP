@@ -1,6 +1,6 @@
 export { FLASH_MCP_DESCRIPTION, FLASH_MCP_DISPLAY_NAME, FLASH_MCP_NAME, FLASH_MCP_VERSION } from './version.js';
 export { DEFAULT_CONFIG, PERFORMANCE_PRESETS, TOOL_PRESET_MEMBERS, resolveEnabledTools } from './config/defaults.js';
-export { applyConfigPatch, applyPerformancePreset, applyToolPreset, loadConfig } from './config/loader.js';
+export { applyConfigPatch, applyPerformancePreset, applyToolPreset, atomicWriteJson, loadConfig } from './config/loader.js';
 export { FlashConfigSchema } from './config/schema.js';
 export type {
   BlockCategory,
@@ -43,7 +43,7 @@ export { resolveOriginPolicy } from './config/origin-rules.js';
 export { watchConfigFile } from './config/watcher.js';
 export { detectSuspiciousText, stripSuspiciousLines, wrapUntrustedContent } from './security/sanitizer.js';
 export { applyTokenBudget, collapseRepeatedNodes, findNodes } from './snapshot/budget.js';
-export { startExtensionBridge } from './bridge/server.js';
+export { ensureExtensionBridgeRunning, startExtensionBridge } from './bridge/server.js';
 export { FbmClient, loadFbmConfig } from './bridge/fbm-client.js';
 export { buildDashboardState, handleDashboardRequest, startStandaloneDashboard } from './dashboard/server.js';
 export { PluginManager } from './plugins/manager.js';

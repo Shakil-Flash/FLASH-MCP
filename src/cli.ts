@@ -4,7 +4,7 @@ import path from 'node:path';
 import { executeAction } from './actions/interact.js';
 import { loadConfig, getDefaultDataDir } from './config/loader.js';
 import type { FlashConfigPatch, OutputFormat, PerformanceProfile, ToolPreset } from './config/schema.js';
-import { startExtensionBridge } from './bridge/server.js';
+import { ensureExtensionBridgeRunning, startExtensionBridge } from './bridge/server.js';
 import { startStandaloneDashboard } from './dashboard/server.js';
 import { discoverBrowsers } from './engine/browser-finder.js';
 import { runMacro } from './macro/runner.js';
@@ -413,15 +413,16 @@ async function main(): Promise<void> {
     }
     case 'dashboard': {
       const configPath = strFlag(flags, 'config');
-      const { config } = loadConfig({
+      const loaded = loadConfig({
         configPath,
         overrides: buildOverrides(flags),
       });
-      const logger = createLogger({ level: config.logging.level, json: config.logging.json });
-      const runtime = new FlashRuntime(config, logger);
+      const logger = createLogger({ level: loaded.config.logging.level, json: loaded.config.logging.json });
+      const runtime = new FlashRuntime(loaded.config, logger);
+      runtime.setConfigProvenance(loaded);
       if (configPath) {
         runtime.setConfigFilePath(configPath);
-        if (flags.watch === true || config.watchConfig) runtime.enableConfigWatch(configPath);
+        if (flags.watch === true || loaded.config.watchConfig) runtime.enableConfigWatch(configPath);
       }
       await runtime.initialize();
       const startUrl = strFlag(flags, 'url');
@@ -430,7 +431,7 @@ async function main(): Promise<void> {
         await runtime.navigate(tab, startUrl);
       }
       const dash = await startStandaloneDashboard(runtime, {
-        host: strFlag(flags, 'http-host') ?? config.transport.httpHost,
+        host: strFlag(flags, 'http-host') ?? loaded.config.transport.httpHost,
         port: strFlag(flags, 'http-port') ? Number(strFlag(flags, 'http-port')) : 3848,
       });
       process.stdout.write(`FLASH MCP Live Dashboard ready at ${dash.url}\n`);
@@ -445,13 +446,35 @@ async function main(): Promise<void> {
     }
     case 'serve': {
       const configPath = strFlag(flags, 'config');
-      const { config, sources } = loadConfig({
+      const loaded = loadConfig({
         configPath,
         overrides: buildOverrides(flags),
       });
+      const { config, sources } = loaded;
       const logger = createLogger({ level: config.logging.level, json: config.logging.json });
       logger.debug('Loaded configuration', { sources });
+
+      // Auto-start local extension bridge relay when configured for auto/attach to ws://127.0.0.1:<port>/cdp
+      let autoBridge: { close(): Promise<void> } | null = null;
+      if (
+        config.browser.autoStartBridge &&
+        (config.browser.mode === 'auto' || config.browser.mode === 'attach') &&
+        config.browser.cdpUrl
+      ) {
+        try {
+          const parsedUrl = new URL(config.browser.cdpUrl);
+          const isLocal = parsedUrl.hostname === '127.0.0.1' || parsedUrl.hostname === 'localhost';
+          if (isLocal && parsedUrl.pathname === '/cdp') {
+            const port = parsedUrl.port ? Number(parsedUrl.port) : 3849;
+            autoBridge = await ensureExtensionBridgeRunning({ host: parsedUrl.hostname, port, logger });
+          }
+        } catch (err) {
+          logger.warn('Auto-start extension bridge skipped', { error: (err as Error).message });
+        }
+      }
+
       const runtime = new FlashRuntime(config, logger);
+      runtime.setConfigProvenance(loaded);
       if (configPath) {
         runtime.setConfigFilePath(configPath);
         if (flags.watch === true || config.watchConfig) runtime.enableConfigWatch(configPath);
@@ -460,11 +483,15 @@ async function main(): Promise<void> {
         const handle = await startHttpServer(runtime);
         const stop = async () => {
           await handle.close();
+          await autoBridge?.close();
           process.exit(0);
         };
         process.once('SIGINT', () => void stop());
         process.once('SIGTERM', () => void stop());
       } else {
+        process.once('exit', () => {
+          void autoBridge?.close();
+        });
         await startStdioServer(runtime);
       }
       return;

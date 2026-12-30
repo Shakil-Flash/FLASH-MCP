@@ -121,59 +121,113 @@ export interface LoadConfigOptions {
 
 export interface LoadedConfig {
   config: FlashConfig;
+  persistedConfig: FlashConfig;
+  envPatch: FlashConfigPatch;
+  overridePatch: FlashConfigPatch;
+  envKeys: string[];
+  overrideKeys: string[];
   sources: string[];
+}
+
+function collectDotKeys(obj: Record<string, unknown>, prefix = ''): string[] {
+  const keys: string[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined) continue;
+    const p = prefix ? `${prefix}.${k}` : k;
+    if (isPlainObject(v)) keys.push(...collectDotKeys(v, p));
+    else keys.push(p);
+  }
+  return keys;
+}
+
+/**
+ * Atomically writes JSON using a temp file + rename so concurrent readers
+ * or crashes never leave a truncated config file on disk.
+ */
+export function atomicWriteJson(filePath: string, data: unknown): void {
+  const abs = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const tmp = `${abs}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, abs);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // ignore cleanup errors
+    }
+    throw err;
+  }
+}
+
+function applyPerfPresetDefaults(raw: Record<string, unknown>): Record<string, unknown> {
+  const perfObj = raw.performance;
+  if (isPlainObject(perfObj) && typeof perfObj.profile === 'string') {
+    const profile = perfObj.profile as PerformanceProfile;
+    if (profile in PERFORMANCE_PRESETS) {
+      const presetPatch = PERFORMANCE_PRESETS[profile] as Record<string, unknown>;
+      return deepMerge(presetPatch, raw);
+    }
+  }
+  return raw;
 }
 
 /**
  * Layered config resolution:
  * defaults < user (~/.flash-mcp/config.json) < project (flash-mcp.config.json) < explicit configPath < env < overrides
- * Also applies performance preset defaults before explicit field overrides in each layer if specified.
+ * Also preserves `persistedConfig` (pre-env/pre-overrides) so saves never clobber disk config with runtime overrides.
  */
 export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const sources: string[] = ['defaults'];
-  let raw: Record<string, unknown> = {};
+  let fileRaw: Record<string, unknown> = {};
 
   if (!options.ignoreFiles) {
     const userPath = getUserConfigPath();
     if (fs.existsSync(userPath)) {
-      raw = deepMerge(raw, readJsonFile(userPath));
+      fileRaw = deepMerge(fileRaw, readJsonFile(userPath));
       sources.push(userPath);
     }
     const projectPath = findProjectConfigPath(options.cwd);
     if (projectPath) {
-      raw = deepMerge(raw, readJsonFile(projectPath));
+      fileRaw = deepMerge(fileRaw, readJsonFile(projectPath));
       sources.push(projectPath);
     }
   }
 
   if (options.configPath) {
     const abs = path.resolve(options.cwd ?? process.cwd(), options.configPath);
-    raw = deepMerge(raw, readJsonFile(abs));
+    fileRaw = deepMerge(fileRaw, readJsonFile(abs));
     sources.push(abs);
   }
 
+  const persistedRaw = applyPerfPresetDefaults(fileRaw);
+  const persistedParsed = FlashConfigSchema.safeParse(persistedRaw);
+  if (!persistedParsed.success) {
+    const msg = persistedParsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new FlashError('CONFIG_ERROR', `Invalid FLASH MCP configuration: ${msg}`, {
+      details: { issues: persistedParsed.error.issues },
+    });
+  }
+
+  let effectiveRaw: Record<string, unknown> = { ...fileRaw };
   const envPatch = envToConfigPatch(options.env);
-  if (Object.keys(envPatch).length > 0) {
-    raw = deepMerge(raw, envPatch as Record<string, unknown>);
+  const envKeys = collectDotKeys(envPatch as Record<string, unknown>);
+  if (envKeys.length > 0) {
+    effectiveRaw = deepMerge(effectiveRaw, envPatch as Record<string, unknown>);
     sources.push('env');
   }
 
-  if (options.overrides) {
-    raw = deepMerge(raw, options.overrides as Record<string, unknown>);
+  const overridePatch: FlashConfigPatch = options.overrides ?? {};
+  const overrideKeys = collectDotKeys(overridePatch as Record<string, unknown>);
+  if (overrideKeys.length > 0) {
+    effectiveRaw = deepMerge(effectiveRaw, overridePatch as Record<string, unknown>);
     sources.push('overrides');
   }
 
-  // If a performance profile is selected, merge preset defaults beneath explicit overrides.
-  const perfObj = raw.performance;
-  if (isPlainObject(perfObj) && typeof perfObj.profile === 'string') {
-    const profile = perfObj.profile as PerformanceProfile;
-    if (profile in PERFORMANCE_PRESETS) {
-      const presetPatch = PERFORMANCE_PRESETS[profile] as Record<string, unknown>;
-      raw = deepMerge(presetPatch, raw);
-    }
-  }
+  effectiveRaw = applyPerfPresetDefaults(effectiveRaw);
 
-  const parsed = FlashConfigSchema.safeParse(raw);
+  const parsed = FlashConfigSchema.safeParse(effectiveRaw);
   if (!parsed.success) {
     const msg = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new FlashError('CONFIG_ERROR', `Invalid FLASH MCP configuration: ${msg}`, {
@@ -181,7 +235,15 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     });
   }
 
-  return { config: parsed.data, sources };
+  return {
+    config: parsed.data,
+    persistedConfig: persistedParsed.data,
+    envPatch,
+    overridePatch,
+    envKeys,
+    overrideKeys,
+    sources,
+  };
 }
 
 export function applyConfigPatch(current: FlashConfig, patch: FlashConfigPatch): FlashConfig {

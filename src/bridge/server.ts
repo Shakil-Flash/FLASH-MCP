@@ -352,3 +352,65 @@ export async function startExtensionBridge(options: {
     },
   };
 }
+
+export interface EnsureBridgeResult {
+  reused: boolean;
+  httpBaseUrl: string;
+  bridgeWsUrl: string;
+  cdpWsUrl: string;
+  close(): Promise<void>;
+}
+
+async function probeBridgeHealth(httpBaseUrl: string, timeoutMs = 350): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${httpBaseUrl}/health`, { signal: ctrl.signal });
+    if (!res.ok) return false;
+    const json = (await res.json()) as { ok?: boolean; extensionConnected?: boolean };
+    return json.ok === true && typeof json.extensionConnected === 'boolean';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Ensures a local FLASH MCP Extension Bridge is reachable on host:port.
+ * Reuses an already-running bridge silently and handles concurrent startup races (EADDRINUSE).
+ */
+export async function ensureExtensionBridgeRunning(options: {
+  host?: string;
+  port?: number;
+  token?: string;
+  logger?: Logger;
+} = {}): Promise<EnsureBridgeResult> {
+  const host = options.host ?? '127.0.0.1';
+  const port = options.port ?? 3849;
+  const httpBaseUrl = `http://${host}:${port}`;
+  const bridgeWsUrl = `ws://${host}:${port}/bridge`;
+  const cdpWsUrl = `ws://${host}:${port}/cdp`;
+
+  if (await probeBridgeHealth(httpBaseUrl)) {
+    return { reused: true, httpBaseUrl, bridgeWsUrl, cdpWsUrl, close: async () => {} };
+  }
+
+  try {
+    const started = await startExtensionBridge({ host, port, token: options.token, logger: options.logger });
+    options.logger?.info('Auto-started in-process FLASH MCP Extension Bridge', { url: started.httpBaseUrl });
+    return {
+      reused: false,
+      httpBaseUrl: started.httpBaseUrl,
+      bridgeWsUrl: started.bridgeWsUrl,
+      cdpWsUrl: started.cdpWsUrl,
+      close: () => started.close(),
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EADDRINUSE' && (await probeBridgeHealth(httpBaseUrl, 800))) {
+      return { reused: true, httpBaseUrl, bridgeWsUrl, cdpWsUrl, close: async () => {} };
+    }
+    throw err;
+  }
+}

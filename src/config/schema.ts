@@ -10,6 +10,7 @@ export const BlockCategorySchema = z.enum(['image', 'font', 'media', 'stylesheet
 
 export const BrowserConfigSchema = z.object({
   mode: z.enum(['launch', 'attach', 'auto']).default('launch'),
+  autoStartBridge: z.boolean().default(true),
   executablePath: z.string().optional(),
   cdpUrl: z.string().optional(),
   debuggingPort: z.number().int().min(1).max(65535).optional(),

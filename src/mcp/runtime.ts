@@ -1,6 +1,14 @@
 import path from 'node:path';
 import { waitForCondition } from '../actions/waiter.js';
-import { applyConfigPatch, applyPerformancePreset, applyToolPreset, getDefaultDataDir, loadConfig } from '../config/loader.js';
+import {
+  applyConfigPatch,
+  applyPerformancePreset,
+  applyToolPreset,
+  atomicWriteJson,
+  getDefaultDataDir,
+  loadConfig,
+  type LoadedConfig,
+} from '../config/loader.js';
 import { resolveOriginPolicy, type EffectiveOriginPolicy } from '../config/origin-rules.js';
 import type { FlashConfig, FlashConfigPatch, PerformanceProfile, SnapshotMode, ToolPreset } from '../config/schema.js';
 import { watchConfigFile, type ConfigWatcher } from '../config/watcher.js';
@@ -31,6 +39,9 @@ export interface TelemetryRecord {
 
 export class FlashRuntime {
   public config: FlashConfig;
+  public persistedConfig: FlashConfig;
+  public envKeys: string[] = [];
+  public overrideKeys: string[] = [];
   public readonly logger: Logger;
   public readonly guard: SecurityGuard;
   public readonly rateLimiter: RateLimiter;
@@ -45,9 +56,12 @@ export class FlashRuntime {
   private idleTimer: NodeJS.Timeout | null = null;
   private configWatcher: ConfigWatcher | null = null;
   private configFilePath?: string;
+  private overridePatch: FlashConfigPatch = {};
+  private ignoreNextReload = false;
 
   constructor(initialConfig: FlashConfig, logger?: Logger) {
     this.config = initialConfig;
+    this.persistedConfig = structuredClone(initialConfig);
     this.logger =
       logger ??
       createLogger({
@@ -136,6 +150,30 @@ export class FlashRuntime {
     return this.tabs.ensureActiveTab();
   }
 
+  setConfigProvenance(loaded: LoadedConfig): void {
+    this.persistedConfig = structuredClone(loaded.persistedConfig);
+    this.overridePatch = structuredClone(loaded.overridePatch);
+    this.envKeys = [...loaded.envKeys];
+    this.overrideKeys = [...loaded.overrideKeys];
+  }
+
+  /**
+   * Saves config patch merged into `persistedConfig` (never runtime env/CLI overrides),
+   * writes atomically via temp+rename, and suppresses self-triggered hot-reload.
+   */
+  async savePersistedConfig(targetPath: string, patch?: FlashConfigPatch): Promise<FlashConfig> {
+    if (patch) {
+      await this.updateConfig(patch, { persist: true });
+    }
+    this.ignoreNextReload = true;
+    atomicWriteJson(targetPath, this.persistedConfig);
+    // Reset suppression flag even if watcher does not fire
+    setTimeout(() => {
+      this.ignoreNextReload = false;
+    }, 800).unref?.();
+    return this.persistedConfig;
+  }
+
   setConfigFilePath(configPath: string): void {
     this.configFilePath = path.resolve(configPath);
   }
@@ -150,8 +188,16 @@ export class FlashRuntime {
     this.configWatcher = watchConfigFile(
       this.configFilePath,
       async () => {
-        const { config } = loadConfig({ configPath: this.configFilePath });
-        await this.updateConfig(config);
+        if (this.ignoreNextReload) {
+          this.ignoreNextReload = false;
+          return;
+        }
+        const loaded = loadConfig({
+          configPath: this.configFilePath,
+          overrides: this.overridePatch,
+        });
+        this.persistedConfig = structuredClone(loaded.persistedConfig);
+        await this.updateConfig(loaded.config, { persist: false });
         this.logger.info('Hot-reloaded FLASH MCP configuration');
       },
       this.logger,
@@ -369,8 +415,11 @@ export class FlashRuntime {
     }
   }
 
-  async updateConfig(patch: FlashConfigPatch): Promise<FlashConfig> {
+  async updateConfig(patch: FlashConfigPatch, options: { persist?: boolean } = {}): Promise<FlashConfig> {
     this.config = applyConfigPatch(this.config, patch);
+    if (options.persist !== false) {
+      this.persistedConfig = applyConfigPatch(this.persistedConfig, patch);
+    }
     this.logger.level = this.config.logging.level;
     this.browser.getClient()?.setDefaultTimeout(this.config.performance.cdpTimeoutMs);
     this.resetIdleTimer();
