@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { executeAction } from '../actions/interact.js';
+import { executeOsKeyboard } from '../actions/os-keyboard.js';
 import { executeOsMouse } from '../actions/os-mouse.js';
 import { waitForCondition } from '../actions/waiter.js';
 import { resolveEnabledTools } from '../config/defaults.js';
@@ -1474,6 +1475,38 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
       const res = await executeOsMouse(args);
       return {
         summary: `OS mouse ${args.action} OK`,
+        data: res,
+      };
+    },
+  );
+
+  // 16d. flash_keyboard (real Windows OS keyboard typing & hotkeys — gated by security.allowDesktopControl)
+  register(
+    'flash_keyboard',
+    'Type real Unicode text character-by-character, clear & type, press keys (Enter, Tab, Backspace, Escape, arrows, F1-F12), or trigger hotkeys (Ctrl+L, Ctrl+T, Ctrl+A, Ctrl+C, Ctrl+V, Alt+Tab) via native Windows SendInput. Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['type', 'press', 'hotkey', 'clear_and_type']).default('type'),
+      text: z.string().optional().describe('Unicode text to type (supports English, Bangla, symbols, newlines)'),
+      key: z.string().optional().describe('Key name or chord, e.g. Enter, Tab, Backspace, Ctrl+L, Ctrl+Shift+T'),
+      delayMs: z.number().int().min(0).max(300).optional().describe('Delay between characters in ms (0=instant, default 20)'),
+      repeat: z.number().int().min(1).max(100).optional().describe('Number of times to tap key/hotkey'),
+      submit: z.boolean().optional().describe('Press Enter right after typing'),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError(
+          'SECURITY_BLOCKED',
+          'Real OS keyboard control is disabled by security.allowDesktopControl=false.',
+          { hint: 'Enable security.allowDesktopControl=true in flash-mcp.config.json or Dashboard Settings.' },
+        );
+      }
+      runtime.guard.checkReadOnly(`keyboard:${args.action}`, true);
+      const res = await executeOsKeyboard(args);
+      return {
+        summary:
+          args.action === 'type' || args.action === 'clear_and_type'
+            ? `OS keyboard typed ${(args.text ?? '').length} char(s)${args.submit ? ' + Enter' : ''}`
+            : `OS keyboard pressed ${args.key ?? args.text}`,
         data: res,
       };
     },

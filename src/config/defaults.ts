@@ -124,6 +124,7 @@ export const TOOL_PRESET_MEMBERS: Record<ToolPreset, string[]> = {
     'flash_debug',
     'flash_fbm',
     'flash_mouse',
+    'flash_keyboard',
     'flash_network',
     'flash_storage',
     'flash_config',

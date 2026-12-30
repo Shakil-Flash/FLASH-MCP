@@ -203,7 +203,24 @@ export async function executeAction(
       if (!chord) throw new FlashError('INVALID_INPUT', 'press requires `key`');
       if (input.target) {
         const el = await resolveElement(tab, input.target);
+        if (options.visualCursor && el.session === tab.session && el.box.width > 0) {
+          await animateVisualCursor(tab, {
+            x: el.box.cx,
+            y: el.box.cy,
+            click: false,
+            label: `press ${chord}`,
+            durationMs: 140,
+          });
+        }
         await focusObject(tab, el.objectId);
+      } else if (options.visualCursor) {
+        await animateVisualCursor(tab, {
+          x: 120,
+          y: 120,
+          click: false,
+          label: `press ${chord}`,
+          durationMs: 100,
+        }).catch(() => undefined);
       }
       await dispatchKeyChord(tab, chord);
       if (options.stabilityMs > 0) await delay(Math.min(options.stabilityMs, 40));
@@ -413,19 +430,38 @@ export async function executeAction(
       if (!input.target) throw new FlashError('INVALID_INPUT', 'type requires `target`');
       const text = input.value ?? '';
       const el = await resolveElement(tab, input.target);
+      const preview = text.length > 22 ? `${text.slice(0, 22)}…` : text;
+      if (options.visualCursor && el.session === tab.session && el.box.width > 0) {
+        await animateVisualCursor(tab, {
+          x: el.box.cx,
+          y: el.box.cy,
+          click: true,
+          label: `type "${preview}"`,
+          durationMs: mode === 'human' ? 260 : 180,
+        });
+      }
       await focusObject(tab, el.objectId);
       if (input.clearFirst) {
         await clearElementValue(tab, el.objectId);
       }
-      if (mode === 'human') {
+      if (mode === 'human' || options.visualCursor) {
         for (const ch of text) {
           await tab.session.send('Input.insertText', { text: ch });
-          await delay(18 + Math.floor(Math.random() * 28));
+          await delay(mode === 'human' ? 26 + Math.floor(Math.random() * 34) : 16);
         }
       } else {
         await tab.session.send('Input.insertText', { text });
       }
       if (input.submit) {
+        if (options.visualCursor && el.session === tab.session && el.box.width > 0) {
+          await animateVisualCursor(tab, {
+            x: el.box.cx,
+            y: el.box.cy,
+            click: false,
+            label: 'press Enter',
+            durationMs: 120,
+          });
+        }
         await dispatchKeyChord(tab, 'Enter');
       }
       return done(`Typed ${text.length} chars into ${input.target}${input.submit ? ' + Enter' : ''}`, {

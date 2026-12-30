@@ -239,8 +239,8 @@ export const DASHBOARD_HTML = `<!doctype html>
           </div>
           <div class="toggle-row">
             <div>
-              <strong>Real Windows mouse control</strong>
-              <small>Allow <code>flash_mouse</code> to move &amp; click your hardware mouse pointer</small>
+              <strong>Real Windows mouse &amp; keyboard control</strong>
+              <small>Allow <code>flash_mouse</code> &amp; <code>flash_keyboard</code> to move, click, and type anywhere</small>
             </div>
             <input type="checkbox" class="switch" id="opt_osMouse">
           </div>

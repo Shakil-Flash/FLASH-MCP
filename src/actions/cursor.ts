@@ -36,7 +36,7 @@ export async function animateVisualCursor(
                 }
                 .pill {
                   position:fixed; left:0; top:0;
-                  transform:translate(calc(var(--x,80px) + 22px),calc(var(--y,80px) + 20px));
+                  transform:translate(var(--px,102px),var(--py,100px));
                   transition:transform \${dur}ms cubic-bezier(.22,1,.36,1), opacity .25s ease;
                   background:rgba(10,14,22,.92); color:#f0f6ff;
                   border:1px solid rgba(56,189,248,.65); border-radius:999px;
@@ -83,6 +83,21 @@ export async function animateVisualCursor(
             }, Math.round(dur * t * 0.7));
           }
 
+          const text = label ? label.slice(0, 40) : '';
+          if (text) {
+            pill.textContent = text;
+            pill.style.opacity = '1';
+          }
+          const pillW = Math.max(96, pill.offsetWidth || text.length * 7 + 24);
+          const pillH = pill.offsetHeight || 24;
+          const placePill = (x, y) => {
+            const px = x + 22 + pillW > window.innerWidth - 12 ? Math.max(8, x - pillW - 10) : x + 22;
+            const py = y + 20 + pillH > window.innerHeight - 12 ? Math.max(8, y - pillH - 8) : y + 20;
+            return { px, py };
+          };
+          const prevPill = placePill(prev.x, prev.y);
+          const nextPill = placePill(tx, ty);
+
           cur.style.opacity = '1';
           cur.style.transitionDuration = dur + 'ms';
           pill.style.transitionDuration = dur + 'ms';
@@ -90,20 +105,15 @@ export async function animateVisualCursor(
           if (!window.__flashCursorPos) {
             cur.style.setProperty('--x', prev.x + 'px');
             cur.style.setProperty('--y', prev.y + 'px');
-            pill.style.setProperty('--x', prev.x + 'px');
-            pill.style.setProperty('--y', prev.y + 'px');
+            pill.style.setProperty('--px', prevPill.px + 'px');
+            pill.style.setProperty('--py', prevPill.py + 'px');
             void cur.offsetWidth;
           }
           cur.style.setProperty('--x', tx + 'px');
           cur.style.setProperty('--y', ty + 'px');
-          pill.style.setProperty('--x', tx + 'px');
-          pill.style.setProperty('--y', ty + 'px');
+          pill.style.setProperty('--px', nextPill.px + 'px');
+          pill.style.setProperty('--py', nextPill.py + 'px');
           window.__flashCursorPos = { x: tx, y: ty };
-
-          if (label) {
-            pill.textContent = label.slice(0, 40);
-            pill.style.opacity = '1';
-          }
           if (doClick) {
             setTimeout(() => {
               const rip = doc.createElement('div');
