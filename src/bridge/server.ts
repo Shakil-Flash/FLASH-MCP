@@ -44,6 +44,7 @@ export async function startExtensionBridge(options: {
   const sessionOwner = new Map<string, number>();
   const pendingCalls = new Map<number, { extId: number; client: WebSocket; origId: number }>();
   const cdpClients = new Set<WebSocket>();
+  const recordedSteps: Array<Record<string, unknown>> = [];
 
   // Track aggregated Target.getTargets calls
   const getTargetsAgg = new Map<
@@ -115,8 +116,16 @@ export async function startExtensionBridge(options: {
       );
       return;
     }
+    if (reqUrl.pathname === '/recordings') {
+      if (req.method === 'DELETE' || reqUrl.searchParams.get('clear') === '1') {
+        recordedSteps.length = 0;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, count: recordedSteps.length, steps: recordedSteps }));
+      return;
+    }
     res.writeHead(404, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Use /bridge (extension), /cdp (FLASH MCP), /json/version, or /health.' }));
+    res.end(JSON.stringify({ error: 'Use /bridge (extension), /cdp (FLASH MCP), /json/version, /recordings, or /health.' }));
   });
 
   const wss = new WebSocketServer({ noServer: true });
@@ -163,6 +172,7 @@ export async function startExtensionBridge(options: {
             browserBrand?: string;
             profileLabel?: string;
             capabilities?: string[];
+            step?: Record<string, unknown>;
           } | null = null;
           try {
             parsed = JSON.parse(text);
@@ -171,6 +181,15 @@ export async function startExtensionBridge(options: {
           }
           if (parsed?.type === 'ping') {
             ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            return;
+          }
+          if (parsed?.type === 'record-step' && parsed.step) {
+            recordedSteps.push({
+              ...parsed.step,
+              browserBrand: conn.browserBrand,
+              profileLabel: conn.profileLabel,
+            });
+            while (recordedSteps.length > 300) recordedSteps.shift();
             return;
           }
           if (parsed?.type === 'bridge-hello' || parsed?.type === 'bridge-state') {

@@ -4,7 +4,10 @@ const bridgeUrlEl = document.getElementById('bridgeUrl');
 const profileLabelEl = document.getElementById('profileLabel');
 const bridgeTokenEl = document.getElementById('bridgeToken');
 const tabCount = document.getElementById('tabCount');
+const recordBtn = document.getElementById('recordBtn');
+const recordCount = document.getElementById('recordCount');
 const tabList = document.getElementById('tabList');
+let isRecording = false;
 const errorBox = document.getElementById('errorBox');
 
 function showError(msg) {
@@ -24,6 +27,9 @@ function render(state) {
   if (!bridgeUrlEl.value) bridgeUrlEl.value = state.bridgeUrl || 'ws://127.0.0.1:3849/bridge';
   if (profileLabelEl && !profileLabelEl.value && state.profileLabel) profileLabelEl.value = state.profileLabel;
   tabCount.textContent = String((state.attachedTabs || []).length);
+  isRecording = Boolean(state.recording);
+  if (recordBtn) recordBtn.textContent = isRecording ? '■ Stop' : '● Record';
+  if (recordCount) recordCount.textContent = `${state.recordedCount || 0} steps`;
   showError(state.lastError || '');
 
   tabList.innerHTML = '';
@@ -92,3 +98,12 @@ document.getElementById('attachBtn').addEventListener('click', () => {
     if (!res?.ok && res?.error) showError(res.error);
   });
 });
+
+if (recordBtn) {
+  recordBtn.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: isRecording ? 'stop-recording' : 'start-recording' }, (res) => {
+      if (res?.state) render(res.state);
+      if (!res?.ok && res?.error) showError(res.error);
+    });
+  });
+}

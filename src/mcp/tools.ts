@@ -38,6 +38,7 @@ import {
   setCookie,
   setWebStorage,
 } from '../state/storage.js';
+import { deleteVaultEntry, listVaultEntries, loadVaultEntry, saveVaultEntry } from '../state/vault.js';
 import { FlashError } from '../utils/errors.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -1072,7 +1073,7 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
   // 10. flash_storage (standard+)
   register(
     'flash_storage',
-    'Manage cookies, localStorage, sessionStorage, and save/restore full browser auth checkpoints.',
+    'Manage cookies, localStorage, sessionStorage, in-memory checkpoints, and encrypted local Session Vault (DPAPI CurrentUser on Windows, AES-256-GCM fallback).',
     {
       action: z.enum([
         'cookies_get',
@@ -1087,6 +1088,10 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
         'checkpoint_save',
         'checkpoint_restore',
         'checkpoint_list',
+        'vault_save',
+        'vault_load',
+        'vault_list',
+        'vault_delete',
       ]),
       urls: z.array(z.string()).optional(),
       cookie: z
@@ -1104,14 +1109,24 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
         .optional(),
       entries: z.record(z.string()).optional(),
       name: z.string().optional(),
+      forceOrigin: z.boolean().optional().describe('Allow restoring vault entry on a different origin'),
       tabId: z.string().optional(),
     },
     async (args) => {
-      const isMutation = !args.action.endsWith('_get') && args.action !== 'checkpoint_list';
+      const isMutation = !args.action.endsWith('_get') && args.action !== 'checkpoint_list' && args.action !== 'vault_list';
       runtime.guard.checkReadOnly(`storage:${args.action}`, isMutation);
       if (args.action === 'checkpoint_list') {
         const list = runtime.checkpoints.list();
         return { summary: `${list.length} checkpoint(s)`, data: list };
+      }
+      if (args.action === 'vault_list') {
+        const list = listVaultEntries();
+        return { summary: `${list.length} encrypted vault entry(s)`, data: list };
+      }
+      if (args.action === 'vault_delete') {
+        if (!args.name) throw new FlashError('INVALID_INPUT', 'vault_delete requires `name`');
+        const deleted = deleteVaultEntry(args.name);
+        return { summary: deleted ? `Deleted vault "${args.name}"` : `Vault "${args.name}" not found` };
       }
       const tab = await runtime.resolveTab(args.tabId);
       switch (args.action) {
@@ -1156,6 +1171,16 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
           if (!args.name) throw new FlashError('INVALID_INPUT', 'checkpoint_restore requires `name`');
           const cp = await restoreCheckpoint(tab, runtime.checkpoints, args.name);
           return { summary: `Restored checkpoint "${cp.name}" (${cp.cookies.length} cookies)` };
+        }
+        case 'vault_save': {
+          if (!args.name) throw new FlashError('INVALID_INPUT', 'vault_save requires `name`');
+          const meta = await saveVaultEntry(tab, args.name);
+          return { summary: `Encrypted vault saved "${meta.name}" (${meta.alg}, ${meta.cookieCount} cookies)`, data: meta };
+        }
+        case 'vault_load': {
+          if (!args.name) throw new FlashError('INVALID_INPUT', 'vault_load requires `name`');
+          const meta = await loadVaultEntry(tab, args.name, { forceOrigin: args.forceOrigin });
+          return { summary: `Restored vault "${meta.name}" (${meta.cookieCount} cookies)`, data: meta };
         }
       }
     },

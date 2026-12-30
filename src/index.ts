@@ -62,6 +62,7 @@ export { buildDashboardState, handleDashboardRequest, startStandaloneDashboard }
 export { PluginManager } from './plugins/manager.js';
 export type { FlashHooks, FlashPlugin, FlashPluginAPI, PluginToolDefinition, SiteAdapter } from './plugins/types.js';
 export { FlashRuntime } from './mcp/runtime.js';
+export { decryptCheckpoint, deleteVaultEntry, encryptCheckpoint, listVaultEntries, loadVaultEntry, saveVaultEntry } from './state/vault.js';
 export { createFlashMcpServer } from './mcp/server.js';
 export { startStdioServer } from './transports/stdio.js';
 export { startHttpServer } from './transports/http.js';

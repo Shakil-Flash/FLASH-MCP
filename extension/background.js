@@ -8,6 +8,8 @@ let profileLabel = '';
 let browserBrand = 'Chrome';
 let autoConnect = true;
 let connected = false;
+let recording = false;
+let recordedCount = 0;
 let lastError = '';
 let keepAliveTimer = null;
 let reconnectTimer = null;
@@ -102,6 +104,8 @@ function getStateSnapshot() {
     browserBrand,
     autoConnect,
     hasToken: Boolean(bridgeToken),
+    recording,
+    recordedCount,
     lastError,
     attachedTabs: Array.from(attachedTabs.entries()).map(([tabId, info]) => ({
       tabId,
@@ -148,7 +152,7 @@ function connect() {
       version: '2.0.0',
       browserBrand,
       profileLabel,
-      capabilities: ['cdp-1.3', 'tab-owner'],
+      capabilities: ['cdp-1.3', 'tab-owner', 'recorder-v1'],
       tabs: getStateSnapshot().attachedTabs,
     });
     if (keepAliveTimer) clearInterval(keepAliveTimer);
@@ -396,10 +400,14 @@ chrome.debugger.onDetach.addListener((source) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const info = attachedTabs.get(tabId);
-  if (!info) return;
-  if (changeInfo.url) info.url = changeInfo.url;
-  if (changeInfo.title) info.title = changeInfo.title;
-  else if (tab.title) info.title = tab.title;
+  if (info) {
+    if (changeInfo.url) info.url = changeInfo.url;
+    if (changeInfo.title) info.title = changeInfo.title;
+    else if (tab.title) info.title = tab.title;
+  }
+  if (recording && changeInfo.status === 'complete' && tab.url && /^https?:/i.test(tab.url)) {
+    chrome.scripting.executeScript({ target: { tabId }, files: ['recorder.js'] }).catch(() => {});
+  }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -437,6 +445,33 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } else if (msg.type === 'detach-tab') {
         await detachTab(msg.tabId);
         sendResponse({ ok: true, state: getStateSnapshot() });
+      } else if (msg.type === 'start-recording') {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab?.id || !tab.url || !/^https?:/i.test(tab.url)) {
+          throw new Error('Open an http(s) tab to record');
+        }
+        recording = true;
+        recordedCount = 0;
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['recorder.js'] });
+        sendWs({ type: 'record-step', step: { op: 'navigate', url: tab.url, ts: Date.now() } });
+        recordedCount += 1;
+        broadcastState();
+        sendResponse({ ok: true, state: getStateSnapshot() });
+      } else if (msg.type === 'stop-recording') {
+        recording = false;
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab?.id) {
+          chrome.scripting
+            .executeScript({ target: { tabId: tab.id }, func: () => window.__flashRecorderStop?.() })
+            .catch(() => {});
+        }
+        broadcastState();
+        sendResponse({ ok: true, state: getStateSnapshot() });
+      } else if (msg.type === 'recorder-step' && recording) {
+        recordedCount += 1;
+        sendWs({ type: 'record-step', step: msg.step });
+        broadcastState();
+        sendResponse({ ok: true });
       } else {
         sendResponse({ ok: false, error: 'Unknown command' });
       }
