@@ -27,6 +27,7 @@ export { extractData, extractMarkdownInPage } from './extract/extractor.js';
 export { executeAction } from './actions/interact.js';
 export { animateVisualCursor } from './actions/cursor.js';
 export { executeOsMouse, interpolateMousePath } from './actions/os-mouse.js';
+export { executeOsKeyboard, parseHotkeyChord } from './actions/os-keyboard.js';
 export { resolveElement } from './actions/resolver.js';
 export { waitForCondition } from './actions/waiter.js';
 export { runAssertion, runMacro, interpolateTemplate } from './macro/runner.js';
