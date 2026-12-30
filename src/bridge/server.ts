@@ -11,10 +11,17 @@ export interface ExtensionBridgeHandle {
   close(): Promise<void>;
 }
 
+interface ExtConn {
+  id: number;
+  ws: WebSocket;
+  tabCount: number;
+  lastSeenAt: number;
+}
+
 /**
- * Local WebSocket relay bridging the FLASH MCP Chrome Extension (`/bridge`) to
- * standard CDP clients (`/cdp` + `/json/version`). Any `flash-mcp serve --cdp-url`
- * or `flash-mcp dashboard --cdp-url` can attach directly with zero Chrome flags.
+ * Local WebSocket relay bridging one or more FLASH MCP Chrome Extension
+ * instances (`/bridge`) to standard CDP clients (`/cdp` + `/json/version`).
+ * Supports multiple Chrome profiles concurrently without kicking each other.
  */
 export async function startExtensionBridge(options: {
   host?: string;
@@ -26,17 +33,42 @@ export async function startExtensionBridge(options: {
   const port = options.port ?? 3849;
   const token = options.token;
 
-  let extensionSocket: WebSocket | null = null;
+  let nextConnId = 1;
+  const extConns = new Map<number, ExtConn>();
+  const targetOwner = new Map<string, number>();
+  const sessionOwner = new Map<string, number>();
+  const pendingOrigin = new Map<number, number>(); // cmdId -> extConnId
+  const pendingClient = new Map<number, WebSocket>(); // cmdId -> cdpClientWs
   const cdpClients = new Set<WebSocket>();
+
+  // Track aggregated Target.getTargets calls
+  const getTargetsAgg = new Map<
+    number,
+    { client: WebSocket; remaining: number; targets: Record<string, unknown>[]; timer: NodeJS.Timeout }
+  >();
+
+  function openExtConns(): ExtConn[] {
+    return Array.from(extConns.values()).filter((c) => c.ws.readyState === WebSocket.OPEN);
+  }
+
+  function pickPreferredExt(): ExtConn | null {
+    const list = openExtConns();
+    if (list.length === 0) return null;
+    // Prefer the profile with attached tabs, otherwise most recently active
+    list.sort((a, b) => b.tabCount - a.tabCount || b.lastSeenAt - a.lastSeenAt);
+    return list[0];
+  }
 
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${port}`}`);
     if (reqUrl.pathname === '/health') {
+      const count = openExtConns().length;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
           ok: true,
-          extensionConnected: Boolean(extensionSocket && extensionSocket.readyState === WebSocket.OPEN),
+          extensionConnected: count > 0,
+          extensionCount: count,
           cdpClients: cdpClients.size,
         }),
       );
@@ -73,15 +105,26 @@ export async function startExtensionBridge(options: {
 
     if (reqUrl.pathname === '/bridge') {
       wss.handleUpgrade(req, socket, head, (ws) => {
-        if (extensionSocket && extensionSocket.readyState === WebSocket.OPEN) {
-          extensionSocket.close(1000, 'Replaced by newer extension connection');
-        }
-        extensionSocket = ws;
-        options.logger?.info('FLASH MCP Chrome Extension connected');
+        const conn: ExtConn = {
+          id: nextConnId++,
+          ws,
+          tabCount: 0,
+          lastSeenAt: Date.now(),
+        };
+        extConns.set(conn.id, conn);
+        options.logger?.info('FLASH MCP Chrome Extension connected', { connId: conn.id, total: extConns.size });
 
         ws.on('message', (raw) => {
+          conn.lastSeenAt = Date.now();
           const text = typeof raw === 'string' ? raw : raw.toString('utf8');
-          let parsed: { type?: string; id?: number; method?: string } | null = null;
+          let parsed: {
+            type?: string;
+            id?: number;
+            method?: string;
+            result?: Record<string, unknown>;
+            error?: unknown;
+            tabs?: unknown[];
+          } | null = null;
           try {
             parsed = JSON.parse(text);
           } catch {
@@ -92,9 +135,44 @@ export async function startExtensionBridge(options: {
             return;
           }
           if (parsed?.type === 'bridge-hello') {
+            conn.tabCount = Array.isArray(parsed.tabs) ? parsed.tabs.length : 0;
             return;
           }
-          // Relay CDP responses & events straight to connected CDP client(s)
+
+          // Handle aggregated Target.getTargets replies
+          if (typeof parsed?.id === 'number' && getTargetsAgg.has(parsed.id)) {
+            const agg = getTargetsAgg.get(parsed.id)!;
+            const list = (parsed.result?.targetInfos as Record<string, unknown>[]) ?? [];
+            for (const t of list) {
+              if (typeof t.targetId === 'string') targetOwner.set(t.targetId, conn.id);
+              agg.targets.push(t);
+            }
+            agg.remaining -= 1;
+            if (agg.remaining <= 0) {
+              clearTimeout(agg.timer);
+              getTargetsAgg.delete(parsed.id);
+              if (agg.client.readyState === WebSocket.OPEN) {
+                agg.client.send(JSON.stringify({ id: parsed.id, result: { targetInfos: agg.targets } }));
+              }
+            }
+            return;
+          }
+
+          // Record ownership for newly created targets and attached sessions
+          if (typeof parsed?.id === 'number') {
+            const res = parsed.result;
+            if (res && typeof res.targetId === 'string') targetOwner.set(res.targetId, conn.id);
+            if (res && typeof res.sessionId === 'string') sessionOwner.set(res.sessionId, conn.id);
+            pendingOrigin.delete(parsed.id);
+            const targetClient = pendingClient.get(parsed.id);
+            pendingClient.delete(parsed.id);
+            if (targetClient && targetClient.readyState === WebSocket.OPEN) {
+              targetClient.send(text);
+              return;
+            }
+          }
+
+          // Broadcast CDP events to connected CDP clients
           for (const client of cdpClients) {
             if (client.readyState === WebSocket.OPEN) {
               client.send(text);
@@ -103,10 +181,10 @@ export async function startExtensionBridge(options: {
         });
 
         ws.on('close', () => {
-          if (extensionSocket === ws) {
-            extensionSocket = null;
-            options.logger?.info('FLASH MCP Chrome Extension disconnected');
-          }
+          extConns.delete(conn.id);
+          for (const [tid, oid] of targetOwner) if (oid === conn.id) targetOwner.delete(tid);
+          for (const [sid, oid] of sessionOwner) if (oid === conn.id) sessionOwner.delete(sid);
+          options.logger?.info('FLASH MCP Chrome Extension disconnected', { connId: conn.id, total: extConns.size });
         });
       });
       return;
@@ -117,12 +195,13 @@ export async function startExtensionBridge(options: {
         cdpClients.add(ws);
         ws.on('message', (raw) => {
           const text = typeof raw === 'string' ? raw : raw.toString('utf8');
-          let msg: { id?: number; method?: string; params?: Record<string, unknown> } | null = null;
+          let msg: { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string } | null = null;
           try {
             msg = JSON.parse(text);
           } catch {
-            // ignore
+            return;
           }
+
           // Never shrink real user Chrome tabs with legacy 1280x800 startup overrides.
           if (
             msg &&
@@ -135,7 +214,9 @@ export async function startExtensionBridge(options: {
             ws.send(JSON.stringify({ id: msg.id, result: {} }));
             return;
           }
-          if (!extensionSocket || extensionSocket.readyState !== WebSocket.OPEN) {
+
+          const list = openExtConns();
+          if (list.length === 0) {
             if (msg && typeof msg.id === 'number') {
               ws.send(
                 JSON.stringify({
@@ -149,7 +230,39 @@ export async function startExtensionBridge(options: {
             }
             return;
           }
-          extensionSocket.send(text);
+
+          // Aggregate Target.getTargets across all connected Chrome profiles
+          if (msg && typeof msg.id === 'number' && msg.method === 'Target.getTargets' && list.length > 1) {
+            const reqId = msg.id;
+            const timer = setTimeout(() => {
+              const agg = getTargetsAgg.get(reqId);
+              if (!agg) return;
+              getTargetsAgg.delete(reqId);
+              if (agg.client.readyState === WebSocket.OPEN) {
+                agg.client.send(JSON.stringify({ id: reqId, result: { targetInfos: agg.targets } }));
+              }
+            }, 2500);
+            getTargetsAgg.set(reqId, { client: ws, remaining: list.length, targets: [], timer });
+            for (const c of list) c.ws.send(text);
+            return;
+          }
+
+          // Route to owning Chrome profile by sessionId / targetId, else preferred
+          let dest: ExtConn | undefined;
+          if (msg?.sessionId && sessionOwner.has(msg.sessionId)) {
+            dest = extConns.get(sessionOwner.get(msg.sessionId)!);
+          } else if (typeof msg?.params?.targetId === 'string' && targetOwner.has(msg.params.targetId)) {
+            dest = extConns.get(targetOwner.get(msg.params.targetId)!);
+          }
+          if (!dest || dest.ws.readyState !== WebSocket.OPEN) {
+            dest = pickPreferredExt() ?? list[0];
+          }
+
+          if (msg && typeof msg.id === 'number') {
+            pendingOrigin.set(msg.id, dest.id);
+            pendingClient.set(msg.id, ws);
+          }
+          dest.ws.send(text);
         });
         ws.on('close', () => {
           cdpClients.delete(ws);
@@ -175,12 +288,14 @@ export async function startExtensionBridge(options: {
     bridgeWsUrl: `ws://${host}:${actualPort}/bridge`,
     cdpWsUrl: `ws://${host}:${actualPort}/cdp`,
     httpBaseUrl: `http://${host}:${actualPort}`,
-    isExtensionConnected: () => Boolean(extensionSocket && extensionSocket.readyState === WebSocket.OPEN),
+    isExtensionConnected: () => openExtConns().length > 0,
     close: async () => {
+      for (const agg of getTargetsAgg.values()) clearTimeout(agg.timer);
+      getTargetsAgg.clear();
       for (const c of cdpClients) c.close();
       cdpClients.clear();
-      extensionSocket?.close();
-      extensionSocket = null;
+      for (const c of extConns.values()) c.ws.close();
+      extConns.clear();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
