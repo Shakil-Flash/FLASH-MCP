@@ -1,0 +1,63 @@
+{
+  "browser": {
+    "mode": "launch",
+    "headless": true,
+    "viewport": {
+      "width": 1280,
+      "height": 800,
+      "deviceScaleFactor": 1
+    },
+    "maxTabs": 20
+  },
+  "performance": {
+    "profile": "balanced",
+    "interactionMode": "fast",
+    "blockCategories": [],
+    "blockUrlPatterns": [],
+    "defaultWaitUntil": "domcontentloaded",
+    "autoWaitStabilityMs": 60,
+    "captureResponseBodies": false,
+    "maxConcurrency": 8
+  },
+  "snapshot": {
+    "defaultMode": "compact",
+    "postActionSnapshot": "diff",
+    "maxNodes": 600,
+    "maxChars": 24000,
+    "viewportOnly": false,
+    "includeIframes": true,
+    "includeShadowDom": true,
+    "outputFormat": "compact-text"
+  },
+  "tools": {
+    "preset": "standard",
+    "include": [],
+    "exclude": []
+  },
+  "security": {
+    "readOnly": false,
+    "allowEval": true,
+    "allowFileUrls": false,
+    "allowPrivateNetworks": true,
+    "allowDomains": [],
+    "denyDomains": [],
+    "allowUploads": true,
+    "uploadRoots": [],
+    "rateLimitPerMinute": 0,
+    "maxResponseChars": 60000
+  },
+  "transport": {
+    "type": "stdio",
+    "httpHost": "127.0.0.1",
+    "httpPort": 3847
+  },
+  "plugins": {
+    "enabled": true,
+    "paths": []
+  },
+  "logging": {
+    "level": "info",
+    "json": false,
+    "recordHistory": true
+  }
+}

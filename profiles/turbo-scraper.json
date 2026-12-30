@@ -1,0 +1,31 @@
+{
+  "performance": {
+    "profile": "turbo",
+    "interactionMode": "fast",
+    "defaultWaitUntil": "domcontentloaded",
+    "navigationTimeoutMs": 15000,
+    "actionTimeoutMs": 6000,
+    "autoWaitStabilityMs": 20,
+    "blockCategories": [
+      "image",
+      "font",
+      "media",
+      "tracker"
+    ],
+    "captureResponseBodies": false,
+    "disableAnimations": true
+  },
+  "snapshot": {
+    "defaultMode": "interactive",
+    "postActionSnapshot": "diff",
+    "maxNodes": 350,
+    "maxChars": 14000,
+    "tokenBudget": 800,
+    "collapseRepeats": true,
+    "sanitizePromptInjection": true,
+    "wrapUntrusted": true
+  },
+  "tools": {
+    "preset": "core"
+  }
+}

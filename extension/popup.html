@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>FLASH MCP Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="dot" class="dot"></span>
+      <span>FLASH MCP Bridge</span>
+    </div>
+    <span id="statusText" class="status">Offline</span>
+  </header>
+
+  <section class="card">
+    <label for="bridgeUrl">Bridge WebSocket URL</label>
+    <input id="bridgeUrl" type="text" placeholder="ws://127.0.0.1:3849/bridge">
+    <label for="bridgeToken">Token (optional)</label>
+    <input id="bridgeToken" type="password" placeholder="Optional bearer token">
+    <div class="row">
+      <button id="connectBtn" class="primary">Connect</button>
+      <button id="disconnectBtn">Disconnect</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-hd">
+      <span>Tab Control</span>
+      <span id="tabCount" class="badge">0</span>
+    </div>
+    <button id="attachBtn" class="accent full">Attach Active Tab</button>
+    <div id="tabList" class="tab-list"></div>
+  </section>
+
+  <div id="errorBox" class="error hidden"></div>
+
+  <footer>
+    <a href="http://127.0.0.1:3848/dashboard" target="_blank">Open Live Dashboard ↗</a>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

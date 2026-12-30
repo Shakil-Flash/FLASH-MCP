@@ -1,0 +1,26 @@
+{
+  "performance": {
+    "profile": "faithful",
+    "interactionMode": "human",
+    "defaultWaitUntil": "load",
+    "navigationTimeoutMs": 45000,
+    "actionTimeoutMs": 15000,
+    "autoWaitStabilityMs": 180,
+    "blockCategories": [],
+    "captureResponseBodies": true,
+    "disableAnimations": false
+  },
+  "snapshot": {
+    "defaultMode": "full",
+    "postActionSnapshot": "compact",
+    "maxNodes": 1500,
+    "maxChars": 50000,
+    "tokenBudget": 0,
+    "collapseRepeats": false,
+    "sanitizePromptInjection": true,
+    "wrapUntrusted": false
+  },
+  "tools": {
+    "preset": "full"
+  }
+}

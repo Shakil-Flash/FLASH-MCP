@@ -1,0 +1,48 @@
+{
+  "name": "flash-mcp",
+  "version": "1.0.0",
+  "description": "Ultra-fast, deeply customizable, CDP-first Browser MCP server for AI agents.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "flash-mcp": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "flash-mcp.config.example.json",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:e2e": "vitest run tests/e2e",
+    "bench": "node dist/cli.js bench",
+    "doctor": "node dist/cli.js doctor",
+    "start": "node dist/cli.js serve"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ws": "^8.23.4",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

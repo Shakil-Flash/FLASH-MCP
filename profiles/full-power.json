@@ -1,0 +1,42 @@
+{
+  "performance": {
+    "profile": "balanced",
+    "interactionMode": "fast",
+    "defaultWaitUntil": "domcontentloaded",
+    "autoWaitStabilityMs": 50,
+    "blockCategories": [],
+    "blockUrlPatterns": [
+      "*google-analytics.com*",
+      "*googletagmanager.com*",
+      "*doubleclick.net*"
+    ],
+    "captureResponseBodies": true,
+    "disableAnimations": false
+  },
+  "snapshot": {
+    "defaultMode": "compact",
+    "postActionSnapshot": "diff",
+    "tokenBudget": 0,
+    "collapseRepeats": true,
+    "includeIframes": true,
+    "includeOOPIFs": true,
+    "includeShadowDom": true,
+    "sanitizePromptInjection": true,
+    "wrapUntrusted": false
+  },
+  "tools": {
+    "preset": "full"
+  },
+  "security": {
+    "readOnly": false,
+    "allowEval": true,
+    "allowPrivateNetworks": true
+  },
+  "plugins": {
+    "enabled": true,
+    "paths": [
+      "F:\\FLASH PROJECTS\\FLASH MCP\\examples\\sample-plugin.mjs"
+    ]
+  },
+  "watchConfig": true
+}

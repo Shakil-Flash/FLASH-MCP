@@ -1,0 +1,55 @@
+export { FLASH_MCP_DESCRIPTION, FLASH_MCP_DISPLAY_NAME, FLASH_MCP_NAME, FLASH_MCP_VERSION } from './version.js';
+export { DEFAULT_CONFIG, PERFORMANCE_PRESETS, TOOL_PRESET_MEMBERS, resolveEnabledTools } from './config/defaults.js';
+export { applyConfigPatch, applyPerformancePreset, applyToolPreset, loadConfig } from './config/loader.js';
+export { FlashConfigSchema } from './config/schema.js';
+export type {
+  BlockCategory,
+  FlashConfig,
+  FlashConfigPatch,
+  InteractionMode,
+  OutputFormat,
+  PerformanceProfile,
+  PostActionSnapshot,
+  SnapshotMode,
+  ToolPreset,
+} from './config/schema.js';
+export { CdpClient } from './engine/cdp-client.js';
+export { discoverBrowsers, pickBestBrowser } from './engine/browser-finder.js';
+export { BrowserManager } from './engine/browser-manager.js';
+export { FlashTab } from './engine/tab.js';
+export { TabPool } from './engine/tab-pool.js';
+export { SecurityGuard, isPrivateOrReservedHost } from './security/guard.js';
+export { captureSnapshot } from './snapshot/builder.js';
+export { diffSnapshots } from './snapshot/diff.js';
+export { formatSnapshot } from './snapshot/formatter.js';
+export { RefStore } from './snapshot/ref-store.js';
+export { extractData, extractMarkdownInPage } from './extract/extractor.js';
+export { executeAction } from './actions/interact.js';
+export { animateVisualCursor } from './actions/cursor.js';
+export { executeOsMouse, interpolateMousePath } from './actions/os-mouse.js';
+export { resolveElement } from './actions/resolver.js';
+export { waitForCondition } from './actions/waiter.js';
+export { runAssertion, runMacro, interpolateTemplate } from './macro/runner.js';
+export { MacroStore } from './macro/store.js';
+export { exportHar, getNetworkBody, networkEntryToCurl, queryNetwork, querySseEvents, queryWsFrames } from './network/monitor.js';
+export { addNetworkRule, clearNetworkRules, removeNetworkRule, setBlockedCategories } from './network/interceptor.js';
+export { collectPerfMetrics } from './diagnostics/perf.js';
+export { runPageAudit } from './diagnostics/audit.js';
+export { compareScreenshotsInBrowser } from './diagnostics/visual-diff.js';
+export { exportMhtml, exportPdf } from './export/exporter.js';
+export { compileMacroToPlaywright } from './macro/codegen.js';
+export { resolveOriginPolicy } from './config/origin-rules.js';
+export { watchConfigFile } from './config/watcher.js';
+export { detectSuspiciousText, stripSuspiciousLines, wrapUntrustedContent } from './security/sanitizer.js';
+export { applyTokenBudget, collapseRepeatedNodes, findNodes } from './snapshot/budget.js';
+export { startExtensionBridge } from './bridge/server.js';
+export { FbmClient, loadFbmConfig } from './bridge/fbm-client.js';
+export { buildDashboardState, handleDashboardRequest, startStandaloneDashboard } from './dashboard/server.js';
+export { PluginManager } from './plugins/manager.js';
+export type { FlashHooks, FlashPlugin, FlashPluginAPI, PluginToolDefinition, SiteAdapter } from './plugins/types.js';
+export { FlashRuntime } from './mcp/runtime.js';
+export { createFlashMcpServer } from './mcp/server.js';
+export { startStdioServer } from './transports/stdio.js';
+export { startHttpServer } from './transports/http.js';
+export { FlashError, asFlashError } from './utils/errors.js';
+export { createLogger } from './utils/logger.js';

@@ -1,0 +1,140 @@
+{
+  "browser": {
+    "mode": "auto",
+    "cdpUrl": "ws://127.0.0.1:3849/cdp",
+    "headless": true,
+    "viewport": {
+      "width": 1920,
+      "height": 1080,
+      "deviceScaleFactor": 1
+    },
+    "args": [],
+    "ignoreDefaultArgs": [],
+    "ignoreHTTPSErrors": false,
+    "autoCloseOnIdleMs": 0,
+    "keepBrowserOpen": false,
+    "maxTabs": 25
+  },
+  "performance": {
+    "profile": "balanced",
+    "navigationTimeoutMs": 30000,
+    "actionTimeoutMs": 10000,
+    "cdpTimeoutMs": 15000,
+    "interactionMode": "fast",
+    "blockCategories": [],
+    "blockUrlPatterns": [
+      "*google-analytics.com*",
+      "*googletagmanager.com*",
+      "*doubleclick.net*"
+    ],
+    "autoWaitStabilityMs": 20,
+    "defaultWaitUntil": "domcontentloaded",
+    "captureResponseBodies": true,
+    "maxResponseBodyBytes": 262144,
+    "networkBufferSize": 500,
+    "consoleBufferSize": 500,
+    "maxConcurrency": 8,
+    "disableAnimations": false,
+    "visualCursor": true
+  },
+  "snapshot": {
+    "defaultMode": "compact",
+    "postActionSnapshot": "diff",
+    "maxNodes": 800,
+    "maxChars": 30000,
+    "tokenBudget": 0,
+    "collapseRepeats": true,
+    "viewportOnly": false,
+    "includeIframes": true,
+    "includeOOPIFs": true,
+    "includeShadowDom": true,
+    "includeCursorHints": true,
+    "includeUrls": true,
+    "includeTelemetry": true,
+    "sanitizePromptInjection": true,
+    "wrapUntrusted": false,
+    "outputFormat": "compact-text"
+  },
+  "tools": {
+    "preset": "full",
+    "include": [],
+    "exclude": []
+  },
+  "security": {
+    "readOnly": false,
+    "allowEval": true,
+    "allowDesktopControl": true,
+    "allowFileUrls": false,
+    "allowPrivateNetworks": true,
+    "allowDomains": [],
+    "denyDomains": [],
+    "allowUploads": true,
+    "uploadRoots": [],
+    "allowDownloads": true,
+    "redactHeaders": [
+      "authorization",
+      "cookie",
+      "set-cookie",
+      "x-api-key"
+    ],
+    "rateLimitPerMinute": 0,
+    "maxResponseChars": 60000
+  },
+  "transport": {
+    "type": "stdio",
+    "httpHost": "127.0.0.1",
+    "httpPort": 3847,
+    "corsOrigins": [
+      "http://localhost:*",
+      "http://127.0.0.1:*"
+    ]
+  },
+  "plugins": {
+    "enabled": true,
+    "paths": [
+      "F:\\FLASH PROJECTS\\FLASH MCP\\examples\\sample-plugin.mjs"
+    ]
+  },
+  "logging": {
+    "level": "warn",
+    "json": false,
+    "recordHistory": true,
+    "maxHistorySize": 200
+  },
+  "originRules": [
+    {
+      "pattern": "*github.com*",
+      "defaultSnapshotMode": "compact",
+      "sanitizePromptInjection": true
+    },
+    {
+      "pattern": "*news.ycombinator.com*",
+      "preset": "turbo",
+      "blockCategories": [
+        "image",
+        "font",
+        "tracker"
+      ],
+      "defaultSnapshotMode": "compact"
+    },
+    {
+      "pattern": "*youtube.com*",
+      "preset": "balanced",
+      "blockCategories": [],
+      "defaultSnapshotMode": "compact"
+    },
+    {
+      "pattern": "http://127.0.0.1:*",
+      "preset": "balanced",
+      "allowEval": true,
+      "blockCategories": []
+    },
+    {
+      "pattern": "http://localhost:*",
+      "preset": "balanced",
+      "allowEval": true,
+      "blockCategories": []
+    }
+  ],
+  "watchConfig": true
+}

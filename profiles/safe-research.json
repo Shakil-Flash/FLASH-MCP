@@ -1,0 +1,26 @@
+{
+  "performance": {
+    "profile": "balanced",
+    "interactionMode": "fast",
+    "blockCategories": [
+      "tracker"
+    ],
+    "captureResponseBodies": false
+  },
+  "snapshot": {
+    "defaultMode": "markdown",
+    "postActionSnapshot": "none",
+    "maxChars": 30000,
+    "collapseRepeats": true,
+    "sanitizePromptInjection": true,
+    "wrapUntrusted": true
+  },
+  "security": {
+    "readOnly": true,
+    "allowEval": false,
+    "allowFileUrls": false,
+    "allowPrivateNetworks": false,
+    "allowUploads": false,
+    "allowDownloads": false
+  }
+}
