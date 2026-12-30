@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { executeAction } from '../actions/interact.js';
 import { executeOsKeyboard } from '../actions/os-keyboard.js';
 import { executeOsMouse } from '../actions/os-mouse.js';
+import { executeOsScreen } from '../actions/os-screen.js';
+import { executeOsUi } from '../actions/os-ui.js';
+import { executeOsWindow } from '../actions/os-window.js';
 import { waitForCondition } from '../actions/waiter.js';
 import { resolveEnabledTools } from '../config/defaults.js';
 import {
@@ -1533,6 +1536,101 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
             ? `OS keyboard typed ${(args.text ?? '').length} char(s)${args.submit ? ' + Enter' : ''}`
             : `OS keyboard pressed ${args.key ?? args.text}`,
         data: res,
+      };
+    },
+  );
+
+  // 16e. flash_window (native Windows window manager — gated by security.allowDesktopControl)
+  register(
+    'flash_window',
+    'List, inspect foreground, focus (with strict foreground verification), maximize, minimize, restore, move/resize, or close Windows desktop windows. Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['list', 'foreground', 'focus', 'maximize', 'minimize', 'restore', 'move_resize', 'close']).default('list'),
+      hwnd: z.string().optional(),
+      pid: z.number().int().optional(),
+      processName: z.string().optional(),
+      title: z.string().optional(),
+      x: z.number().int().optional(),
+      y: z.number().int().optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Desktop window control disabled by security.allowDesktopControl=false.');
+      }
+      if (args.action !== 'list' && args.action !== 'foreground') {
+        runtime.guard.checkReadOnly(`window:${args.action}`, true);
+      }
+      const res = await executeOsWindow(args);
+      return { summary: `Window ${args.action} OK`, data: res };
+    },
+  );
+
+  // 16f. flash_screen (multi-monitor DPI-aware capture — gated by security.allowDesktopControl)
+  register(
+    'flash_screen',
+    'List monitors or capture DPI-aware screenshots of the full screen, a specific monitor, a window, or a cropped pixel region (returns exact origin/scale metadata for 1:1 flash_mouse targeting). Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['monitors', 'capture']).default('capture'),
+      monitorIndex: z.number().int().min(-1).max(16).optional().describe('0-based monitor index, omit for primary, -1 for full virtual screen'),
+      hwnd: z.string().optional(),
+      windowTitle: z.string().optional(),
+      processName: z.string().optional(),
+      x: z.number().int().optional(),
+      y: z.number().int().optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      format: z.enum(['jpeg', 'png']).optional(),
+      quality: z.number().int().min(20).max(98).optional(),
+      maxWidth: z.number().int().min(200).max(7680).optional(),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Screen capture disabled by security.allowDesktopControl=false.');
+      }
+      const res = await executeOsScreen(args);
+      if (args.action === 'monitors') {
+        return { summary: 'Monitors listed', data: res };
+      }
+      const base64 = String(res.base64 ?? '');
+      const mimeType = String(res.mimeType ?? 'image/jpeg');
+      return {
+        summary: `Captured ${res.width}x${res.height} from (${res.originX},${res.originY})`,
+        data: { ...res, base64: undefined },
+        image: base64 ? { base64, mimeType } : undefined,
+      };
+    },
+  );
+
+  // 16g. flash_ui (Windows UI Automation — zero pixel guessing! gated by security.allowDesktopControl)
+  register(
+    'flash_ui',
+    'Inspect Windows app accessibility trees (@uN refs), find buttons/inputs by name/controlType, invoke/click them, or set text values natively via Windows UI Automation. Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['tree', 'find', 'invoke', 'set_value']).default('tree'),
+      hwnd: z.string().optional(),
+      processName: z.string().optional(),
+      windowTitle: z.string().optional(),
+      ref: z.string().optional().describe('@uN ref from previous tree/find'),
+      name: z.string().optional(),
+      controlType: z.string().optional(),
+      value: z.string().optional(),
+      maxDepth: z.number().int().min(1).max(10).optional(),
+      maxNodes: z.number().int().min(10).max(400).optional(),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Windows UI Automation disabled by security.allowDesktopControl=false.');
+      }
+      if (args.action === 'invoke' || args.action === 'set_value') {
+        runtime.guard.checkReadOnly(`ui:${args.action}`, true);
+      }
+      const res = await executeOsUi(args);
+      return {
+        summary: `UI ${args.action} OK`,
+        extraText: res.formatted,
+        data: res.formatted ? undefined : res.data,
       };
     },
   );

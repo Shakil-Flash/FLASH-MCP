@@ -41,102 +41,27 @@ export function interpolateMousePath(
   return pts;
 }
 
-function runPowerShell(script: string, timeoutMs = 10000): Promise<string> {
-  return winInputHelper.run(script, timeoutMs);
-}
-
-function buildMoveSnippet(tx: number, ty: number, durationMs: number): string {
-  const steps = Math.max(1, Math.min(80, Math.round(durationMs / 12)));
-  const sleepMs = Math.max(4, Math.min(30, Math.round(durationMs / steps)));
-  return `
-$pt = New-Object FlashMouse+POINT
-[FlashMouse]::GetCursorPos([ref]$pt) | Out-Null
-$sx = $pt.X; $sy = $pt.Y; $tx = ${Math.round(tx)}; $ty = ${Math.round(ty)}; $n = ${steps}
-for ($i = 1; $i -le $n; $i++) {
-  $t = $i / $n
-  if ($t -lt 0.5) { $e = 2 * $t * $t } else { $e = 1 - [math]::Pow(-2 * $t + 2, 2) / 2 }
-  $nx = [int][math]::Round($sx + ($tx - $sx) * $e)
-  $ny = [int][math]::Round($sy + ($ty - $sy) * $e)
-  [FlashMouse]::SetCursorPos($nx, $ny) | Out-Null
-  Start-Sleep -Milliseconds ${sleepMs}
-}
-`;
-}
-
 /**
- * Controls the real Windows hardware mouse pointer via native `user32.dll`
- * (zero external npm dependencies). Always gated behind `security.allowDesktopControl`.
+ * Controls the real Windows hardware mouse pointer via typed WinHelper v2 RPC
+ * (`user32.dll`, Per-Monitor DPI v2, zero external npm dependencies).
  */
 export async function executeOsMouse(input: OsMouseInput): Promise<Record<string, unknown>> {
-  const dur = Math.max(0, Math.min(2000, input.durationMs ?? 120));
-
-  switch (input.action) {
-    case 'position': {
-      const out = await runPowerShell(`
-$pt = New-Object FlashMouse+POINT
-[FlashMouse]::GetCursorPos([ref]$pt) | Out-Null
-Write-Output "$($pt.X),$($pt.Y)"`);
-      const [x, y] = out.split(',').map(Number);
-      return { x, y };
-    }
-
-    case 'screen_size': {
-      const out = await runPowerShell(`
-$w = [FlashMouse]::GetSystemMetrics(0)
-$h = [FlashMouse]::GetSystemMetrics(1)
-Write-Output "$w,$h"`);
-      const [width, height] = out.split(',').map(Number);
-      return { width, height };
-    }
-
-    case 'move': {
-      if (input.x === undefined || input.y === undefined) {
-        throw new FlashError('INVALID_INPUT', 'move requires `x` and `y`');
-      }
-      await runPowerShell(buildMoveSnippet(input.x, input.y, dur));
-      return { x: Math.round(input.x), y: Math.round(input.y), moved: true };
-    }
-
-    case 'click':
-    case 'dblclick':
-    case 'right_click': {
-      const moveCode =
-        input.x !== undefined && input.y !== undefined ? buildMoveSnippet(input.x, input.y, dur) : '';
-      const down = input.action === 'right_click' ? '0x0008' : '0x0002';
-      const up = input.action === 'right_click' ? '0x0010' : '0x0004';
-      const count = input.action === 'dblclick' ? 2 : 1;
-      const clicks = Array.from(
-        { length: count },
-        () =>
-          `[FlashMouse]::mouse_event(${down}, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15; [FlashMouse]::mouse_event(${up}, 0, 0, 0, [UIntPtr]::Zero);`,
-      ).join('\nStart-Sleep -Milliseconds 35;\n');
-      const out = await runPowerShell(`${moveCode}\n${clicks}\n$pt = New-Object FlashMouse+POINT; [FlashMouse]::GetCursorPos([ref]$pt) | Out-Null; Write-Output "$($pt.X),$($pt.Y)"`);
-      const [x, y] = out.split(',').map(Number);
-      return { action: input.action, x, y, clicked: true };
-    }
-
-    case 'drag': {
-      if (input.x === undefined || input.y === undefined || input.toX === undefined || input.toY === undefined) {
-        throw new FlashError('INVALID_INPUT', 'drag requires `x`, `y`, `toX`, and `toY`');
-      }
-      await runPowerShell(`
-${buildMoveSnippet(input.x, input.y, Math.min(dur, 120))}
-[FlashMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 25
-${buildMoveSnippet(input.toX, input.toY, Math.max(80, dur))}
-[FlashMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-`);
-      return { from: { x: input.x, y: input.y }, to: { x: input.toX, y: input.toY }, dragged: true };
-    }
-
-    case 'scroll': {
-      const moveCode =
-        input.x !== undefined && input.y !== undefined ? buildMoveSnippet(input.x, input.y, Math.min(dur, 100)) : '';
-      const delta = Math.round(input.delta ?? -360); // negative = scroll down
-      await runPowerShell(`${moveCode}
-[FlashMouse]::mouse_event(0x0800, 0, 0, ${delta}, [UIntPtr]::Zero)
-`);
-      return { scrolled: true, delta };
-    }
+  if (input.action === 'move' && (input.x === undefined || input.y === undefined)) {
+    throw new FlashError('INVALID_INPUT', 'move requires `x` and `y`');
   }
+  if (
+    input.action === 'drag' &&
+    (input.x === undefined || input.y === undefined || input.toX === undefined || input.toY === undefined)
+  ) {
+    throw new FlashError('INVALID_INPUT', 'drag requires `x`, `y`, `toX`, and `toY`');
+  }
+  return winInputHelper.call('mouse', {
+    action: input.action,
+    x: input.x !== undefined ? Math.round(input.x) : undefined,
+    y: input.y !== undefined ? Math.round(input.y) : undefined,
+    toX: input.toX !== undefined ? Math.round(input.toX) : undefined,
+    toY: input.toY !== undefined ? Math.round(input.toY) : undefined,
+    delta: input.delta !== undefined ? Math.round(input.delta) : undefined,
+    durationMs: Math.max(0, Math.min(2000, input.durationMs ?? 120)),
+  });
 }
