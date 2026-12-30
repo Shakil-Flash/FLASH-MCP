@@ -12,6 +12,7 @@ import {
   SnapshotModeSchema,
   ToolPresetSchema,
 } from '../config/schema.js';
+import { discoverBrowserProfiles, launchBrowserProfile } from '../engine/profiles.js';
 import { FbmClient } from '../bridge/fbm-client.js';
 import { runPageAudit } from '../diagnostics/audit.js';
 import { collectPerfMetrics } from '../diagnostics/perf.js';
@@ -1272,10 +1273,14 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
   // 15. flash_browser (full)
   register(
     'flash_browser',
-    'Inspect browser connection status, attach to a different CDP endpoint, restart browser, or inspect downloads.',
+    'Inspect browser status, list/launch Chrome/Brave/Edge profiles with auto-attach CDP, attach to an endpoint, restart browser, or inspect downloads.',
     {
-      action: z.enum(['status', 'attach', 'restart', 'downloads']).default('status'),
+      action: z.enum(['status', 'attach', 'restart', 'downloads', 'list_profiles', 'launch_profile']).default('status'),
       cdpUrl: z.string().optional(),
+      browser: z.enum(['Chrome', 'Brave', 'Edge']).optional(),
+      profileQuery: z.string().optional().describe('Profile name, email, or dir (e.g. "Tariful", "Default", "Profile 1")'),
+      url: z.string().optional().describe('Initial URL when launching a profile'),
+      port: z.number().int().min(1).max(65535).optional(),
       tabId: z.string().optional(),
     },
     async (args) => {
@@ -1289,6 +1294,26 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
               telemetry: runtime.getTelemetrySummary(),
             },
           };
+        case 'list_profiles': {
+          const profiles = discoverBrowserProfiles({ browser: args.browser });
+          return {
+            summary: `Found ${profiles.length} browser profile(s)`,
+            data: profiles,
+          };
+        }
+        case 'launch_profile': {
+          const launched = await launchBrowserProfile({
+            browser: args.browser,
+            profileQuery: args.profileQuery,
+            url: args.url,
+            port: args.port,
+          });
+          const info = await runtime.browser.attach(launched.wsEndpoint);
+          return {
+            summary: `${launched.reused ? 'Reused' : 'Launched'} ${launched.profile.browser} (${launched.profile.displayName}) on port ${launched.port}`,
+            data: { ...launched, info },
+          };
+        }
         case 'attach': {
           if (!args.cdpUrl) throw new FlashError('INVALID_INPUT', 'attach requires `cdpUrl`');
           const info = await runtime.browser.attach(args.cdpUrl);

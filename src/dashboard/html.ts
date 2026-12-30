@@ -267,7 +267,10 @@ export const DASHBOARD_HTML = `<!doctype html>
       </div>
 
       <div class="save-row">
-        <button id="btnReset">Reset Defaults</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="btnReset">Reset Defaults</button>
+          <button id="btnCopyExt" title="Copy unpacked extension folder path">Copy extension/ Path</button>
+        </div>
         <button id="btnSave" class="primary">Save Settings</button>
       </div>
 
@@ -286,6 +289,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 <script>
 const $ = (id) => document.getElementById(id);
 let cfg = null;
+let extPath = '';
 
 function toast(msg, isErr = false) {
   const el = $('toast');
@@ -343,6 +347,7 @@ async function loadSettings() {
   const res = await fetch('/dashboard/api/config');
   const data = await res.json();
   cfg = data.config;
+  extPath = data.extensionPath || '';
   syncSettings(cfg);
 
   try {
@@ -402,6 +407,16 @@ $('btnReset').addEventListener('click', async () => {
   const res = await fetch('/dashboard/api/config/reset', { method: 'POST' });
   const data = await res.json();
   if (data.ok) { cfg = data.config; syncSettings(cfg); toast('Reset to defaults'); }
+});
+
+$('btnCopyExt').addEventListener('click', async () => {
+  const text = extPath || 'extension';
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied: ' + text);
+  } catch {
+    toast(text);
+  }
 });
 
 $('btnReloadPlugins').addEventListener('click', async () => {

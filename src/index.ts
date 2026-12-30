@@ -15,6 +15,14 @@ export type {
 } from './config/schema.js';
 export { CdpClient } from './engine/cdp-client.js';
 export { discoverBrowsers, pickBestBrowser } from './engine/browser-finder.js';
+export {
+  discoverBrowserProfiles,
+  findFreeDebugPort,
+  launchBrowserProfile,
+  matchBrowserProfile,
+  parseLocalStateProfiles,
+} from './engine/profiles.js';
+export type { BrowserBrand, BrowserProfileInfo, LaunchProfileResult } from './engine/profiles.js';
 export { BrowserManager } from './engine/browser-manager.js';
 export { FlashTab } from './engine/tab.js';
 export { TabPool } from './engine/tab-pool.js';

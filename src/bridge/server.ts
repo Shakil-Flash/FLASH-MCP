@@ -16,6 +16,10 @@ interface ExtConn {
   ws: WebSocket;
   tabCount: number;
   lastSeenAt: number;
+  protocolVersion: number;
+  browserBrand: string;
+  profileLabel: string;
+  capabilities: string[];
 }
 
 /**
@@ -80,14 +84,22 @@ export async function startExtensionBridge(options: {
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${port}`}`);
     if (reqUrl.pathname === '/health') {
-      const count = openExtConns().length;
+      const open = openExtConns();
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
           ok: true,
-          extensionConnected: count > 0,
-          extensionCount: count,
+          protocolVersion: 2,
+          extensionConnected: open.length > 0,
+          extensionCount: open.length,
           cdpClients: cdpClients.size,
+          extensions: open.map((c) => ({
+            connId: c.id,
+            browserBrand: c.browserBrand,
+            profileLabel: c.profileLabel,
+            tabCount: c.tabCount,
+            protocolVersion: c.protocolVersion,
+          })),
         }),
       );
       return;
@@ -128,7 +140,12 @@ export async function startExtensionBridge(options: {
           ws,
           tabCount: 0,
           lastSeenAt: Date.now(),
+          protocolVersion: 1,
+          browserBrand: 'Chrome',
+          profileLabel: 'Default',
+          capabilities: ['cdp-1.3'],
         };
+        conn.profileLabel = `Profile #${conn.id}`;
         extConns.set(conn.id, conn);
         options.logger?.info('FLASH MCP Chrome Extension connected', { connId: conn.id, total: extConns.size });
 
@@ -142,6 +159,10 @@ export async function startExtensionBridge(options: {
             result?: Record<string, unknown>;
             error?: unknown;
             tabs?: unknown[];
+            protocolVersion?: number;
+            browserBrand?: string;
+            profileLabel?: string;
+            capabilities?: string[];
           } | null = null;
           try {
             parsed = JSON.parse(text);
@@ -153,6 +174,14 @@ export async function startExtensionBridge(options: {
             return;
           }
           if (parsed?.type === 'bridge-hello' || parsed?.type === 'bridge-state') {
+            if (typeof parsed.protocolVersion === 'number') conn.protocolVersion = parsed.protocolVersion;
+            if (typeof parsed.browserBrand === 'string' && parsed.browserBrand.trim()) {
+              conn.browserBrand = parsed.browserBrand.trim();
+            }
+            if (typeof parsed.profileLabel === 'string' && parsed.profileLabel.trim()) {
+              conn.profileLabel = parsed.profileLabel.trim();
+            }
+            if (Array.isArray(parsed.capabilities)) conn.capabilities = parsed.capabilities.map(String);
             conn.tabCount = Array.isArray(parsed.tabs) ? parsed.tabs.length : 0;
             if (Array.isArray(parsed.tabs)) {
               for (const t of parsed.tabs as Array<{ targetId?: string; sessionId?: string }>) {
@@ -334,6 +363,22 @@ export async function startExtensionBridge(options: {
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
 
+  // Periodically evict stale extension sockets (> 60s silent)
+  const staleTimer = setInterval(() => {
+    const now = Date.now();
+    for (const conn of extConns.values()) {
+      if (now - conn.lastSeenAt > 65000) {
+        options.logger?.warn('Evicting stale extension socket', { connId: conn.id, brand: conn.browserBrand });
+        try {
+          conn.ws.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, 20000);
+  staleTimer.unref?.();
+
   return {
     port: actualPort,
     bridgeWsUrl: `ws://${host}:${actualPort}/bridge`,
@@ -341,6 +386,7 @@ export async function startExtensionBridge(options: {
     httpBaseUrl: `http://${host}:${actualPort}`,
     isExtensionConnected: () => openExtConns().length > 0,
     close: async () => {
+      clearInterval(staleTimer);
       for (const agg of getTargetsAgg.values()) clearTimeout(agg.timer);
       getTargetsAgg.clear();
       for (const c of cdpClients) c.close();

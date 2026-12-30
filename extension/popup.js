@@ -1,6 +1,7 @@
 const dot = document.getElementById('dot');
 const statusText = document.getElementById('statusText');
 const bridgeUrlEl = document.getElementById('bridgeUrl');
+const profileLabelEl = document.getElementById('profileLabel');
 const bridgeTokenEl = document.getElementById('bridgeToken');
 const tabCount = document.getElementById('tabCount');
 const tabList = document.getElementById('tabList');
@@ -21,6 +22,7 @@ function render(state) {
   dot.classList.toggle('live', state.connected);
   statusText.textContent = state.connected ? 'Connected' : 'Offline';
   if (!bridgeUrlEl.value) bridgeUrlEl.value = state.bridgeUrl || 'ws://127.0.0.1:3849/bridge';
+  if (profileLabelEl && !profileLabelEl.value && state.profileLabel) profileLabelEl.value = state.profileLabel;
   tabCount.textContent = String((state.attachedTabs || []).length);
   showError(state.lastError || '');
 
@@ -68,6 +70,7 @@ document.getElementById('connectBtn').addEventListener('click', () => {
     {
       type: 'save-and-connect',
       bridgeUrl: bridgeUrlEl.value,
+      profileLabel: profileLabelEl ? profileLabelEl.value : '',
       bridgeToken: bridgeTokenEl.value,
     },
     (res) => {

@@ -73,6 +73,7 @@ export async function handleDashboardRequest(
       overrideKeys: runtime.overrideKeys,
       defaults: DEFAULT_CONFIG,
       configPath: runtime.getConfigFilePath(),
+      extensionPath: path.resolve(path.dirname(runtime.getConfigFilePath()), 'extension'),
       plugins: runtime.plugins.listPlugins(),
     });
     return true;

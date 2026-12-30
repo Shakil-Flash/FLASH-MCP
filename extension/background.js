@@ -4,6 +4,8 @@ const DEBUGGER_VERSION = '1.3';
 let ws = null;
 let bridgeUrl = DEFAULT_BRIDGE_URL;
 let bridgeToken = '';
+let profileLabel = '';
+let browserBrand = 'Chrome';
 let autoConnect = true;
 let connected = false;
 let lastError = '';
@@ -33,14 +35,31 @@ function parseTabIdFromTarget(targetId) {
   return Number.isFinite(n) ? n : null;
 }
 
+async function detectBrowserBrand() {
+  try {
+    if (navigator.brave && typeof navigator.brave.isBrave === 'function' && (await navigator.brave.isBrave())) {
+      return 'Brave';
+    }
+  } catch {
+    // ignore
+  }
+  const ua = navigator.userAgent || '';
+  if (/Edg\//.test(ua)) return 'Edge';
+  if (/Brave/i.test(ua)) return 'Brave';
+  return 'Chrome';
+}
+
 async function loadSettings() {
+  browserBrand = await detectBrowserBrand();
   const data = await chrome.storage.local.get({
     bridgeUrl: DEFAULT_BRIDGE_URL,
     bridgeToken: '',
+    profileLabel: '',
     autoConnect: true,
   });
   bridgeUrl = data.bridgeUrl || DEFAULT_BRIDGE_URL;
   bridgeToken = data.bridgeToken || '';
+  profileLabel = data.profileLabel || '';
   autoConnect = data.autoConnect !== false;
 }
 
@@ -61,7 +80,13 @@ function sendWs(payload) {
 }
 
 function sendBridgeState() {
-  sendWs({ type: 'bridge-state', tabs: getStateSnapshot().attachedTabs });
+  sendWs({
+    type: 'bridge-state',
+    protocolVersion: 2,
+    browserBrand,
+    profileLabel,
+    tabs: getStateSnapshot().attachedTabs,
+  });
 }
 
 function broadcastState() {
@@ -73,6 +98,8 @@ function getStateSnapshot() {
   return {
     connected,
     bridgeUrl,
+    profileLabel,
+    browserBrand,
     autoConnect,
     hasToken: Boolean(bridgeToken),
     lastError,
@@ -115,7 +142,15 @@ function connect() {
     connected = true;
     lastError = '';
     updateBadge();
-    sendWs({ type: 'bridge-hello', version: '1.0.0', tabs: getStateSnapshot().attachedTabs });
+    sendWs({
+      type: 'bridge-hello',
+      protocolVersion: 2,
+      version: '2.0.0',
+      browserBrand,
+      profileLabel,
+      capabilities: ['cdp-1.3', 'tab-owner'],
+      tabs: getStateSnapshot().attachedTabs,
+    });
     if (keepAliveTimer) clearInterval(keepAliveTimer);
     keepAliveTimer = setInterval(() => {
       sendWs({ type: 'ping', ts: Date.now() });
@@ -384,8 +419,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       } else if (msg.type === 'save-and-connect') {
         bridgeUrl = (msg.bridgeUrl || DEFAULT_BRIDGE_URL).trim();
         bridgeToken = (msg.bridgeToken || '').trim();
+        profileLabel = (msg.profileLabel || '').trim();
         autoConnect = true;
-        await chrome.storage.local.set({ bridgeUrl, bridgeToken, autoConnect });
+        await chrome.storage.local.set({ bridgeUrl, bridgeToken, profileLabel, autoConnect });
         if (ws) ws.close();
         setTimeout(connect, 100);
         sendResponse({ ok: true, state: getStateSnapshot() });
