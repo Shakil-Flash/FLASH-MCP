@@ -178,6 +178,9 @@ class WinHelperDaemon {
 
       proc.stdin.write(`${BOOTSTRAP_SCRIPT}\n`);
       proc.unref();
+      (proc.stdin as { unref?: () => void }).unref?.();
+      (proc.stdout as { unref?: () => void }).unref?.();
+      (proc.stderr as { unref?: () => void }).unref?.();
     });
 
     return this.readyPromise;
@@ -192,7 +195,18 @@ class WinHelperDaemon {
         this.pending.delete(id);
         reject(new FlashError('ACTION_FAILED', `OS input command timed out after ${timeoutMs}ms`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, {
+        resolve: (v) => {
+          if (this.pending.size === 0) (this.proc?.stdout as { unref?: () => void } | undefined)?.unref?.();
+          resolve(v);
+        },
+        reject: (e) => {
+          if (this.pending.size === 0) (this.proc?.stdout as { unref?: () => void } | undefined)?.unref?.();
+          reject(e);
+        },
+        timer,
+      });
+      (this.proc?.stdout as { ref?: () => void } | undefined)?.ref?.();
       this.proc!.stdin.write(`${id}\t${b64}\n`);
     });
   }
