@@ -1,4 +1,10 @@
 import { executeAction } from '../actions/interact.js';
+import { executeOsApp } from '../actions/os-app.js';
+import { executeOsClipboard } from '../actions/os-clipboard.js';
+import { executeOsKeyboard } from '../actions/os-keyboard.js';
+import { executeOsMouse } from '../actions/os-mouse.js';
+import { executeOsNotify } from '../actions/os-notify.js';
+import { executeOsWindow } from '../actions/os-window.js';
 import { callFunctionOn, resolveElement } from '../actions/resolver.js';
 import type { FlashConfig } from '../config/schema.js';
 import type { FlashTab } from '../engine/tab.js';
@@ -444,6 +450,50 @@ async function execSingleStep(
 
   if (step.op === 'if' || step.op === 'repeat' || step.op === 'for_each') {
     throw new FlashError('MACRO_ERROR', `Control-flow op "${step.op}" should be handled by runner loop`);
+  }
+
+  // Hybrid desktop OS macro steps (strictly gated by security.allowDesktopControl)
+  if (
+    step.op === 'os_window' ||
+    step.op === 'os_mouse' ||
+    step.op === 'os_keyboard' ||
+    step.op === 'os_clipboard' ||
+    step.op === 'os_app' ||
+    step.op === 'os_notify'
+  ) {
+    if (!ctx.config.security.allowDesktopControl) {
+      throw new FlashError('SECURITY_BLOCKED', `Macro step "${step.op}" requires security.allowDesktopControl=true`);
+    }
+    const val = interp(step.value);
+    const tgt = interp(step.target);
+    const key = interp(step.key);
+    if (step.op === 'os_window') {
+      const r = await executeOsWindow({ action: (val as 'focus' | 'maximize' | 'minimize' | 'restore' | 'close' | 'list') || 'focus', title: tgt, processName: tgt });
+      return { message: `os_window ${val ?? 'focus'}`, value: r };
+    }
+    if (step.op === 'os_mouse') {
+      const r = await executeOsMouse({ action: (val as 'move' | 'click' | 'dblclick' | 'right_click' | 'scroll') || 'click', x: step.deltaX, y: step.deltaY });
+      return { message: `os_mouse ${val ?? 'click'}`, value: r };
+    }
+    if (step.op === 'os_keyboard') {
+      const r = key
+        ? await executeOsKeyboard({ action: 'hotkey', key })
+        : await executeOsKeyboard({ action: 'type', text: val ?? '', submit: step.submit });
+      return { message: `os_keyboard ${key ?? 'type'}`, value: r };
+    }
+    if (step.op === 'os_clipboard') {
+      const r = await executeOsClipboard({ action: val !== undefined ? 'set_text' : 'get_text', text: val });
+      return { message: `os_clipboard ${val !== undefined ? 'set' : 'get'}`, value: r.text ?? r };
+    }
+    if (step.op === 'os_app') {
+      const r = await executeOsApp({ action: 'launch', name: tgt ?? val });
+      return { message: `os_app launch ${tgt ?? val}`, value: r };
+    }
+    if (step.op === 'os_notify') {
+      const r = await executeOsNotify({ title: tgt ?? 'FLASH Macro', message: val ?? 'Done' });
+      return { message: `os_notify`, value: r };
+    }
+    throw new FlashError('MACRO_ERROR', `Unsupported OS macro op: ${step.op}`);
   }
 
   // Remaining ops delegate directly to unified action engine with security enforcement

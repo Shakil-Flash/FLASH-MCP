@@ -1,4 +1,4 @@
-# FLASH MCP v2.0
+# FLASH MCP v2.1
 
 Ultra-fast, deeply customizable, **CDP-first** Browser + **Native Windows Desktop** MCP server for AI agents.
 
@@ -49,7 +49,7 @@ node dist/cli.js serve --transport http --http-port 3847 --http-token my-secret
 |---|---|
 | `core` (11) | `flash_auto`, `flash_navigate`, `flash_snapshot`, `flash_find`, `flash_act`, `flash_macro`, `flash_extract`, `flash_screenshot`, `flash_tabs`, `flash_debug`, `flash_fbm` |
 | `standard` (15, default) | `core` + `flash_network`, `flash_storage` *(+ `vault_*`)*, `flash_config`, `flash_export` |
-| `full` (25 + plugins) | `standard` + `flash_browser` *(+ `list_profiles`, `launch_profile`)*, `flash_mouse`, `flash_keyboard`, `flash_window`, `flash_screen`, `flash_ui`, `flash_eval`, `flash_assert`, `flash_visual_diff`, `flash_batch_tabs` |
+| `full` (30 + plugins) | `standard` + `flash_browser` *(+ `list_profiles`, `launch_profile`)*, `flash_mouse`, `flash_keyboard`, `flash_window` *(+ `snap`, `move_to_monitor`, `topmost`)*, `flash_screen`, `flash_ui`, **`flash_ocr`**, **`flash_clipboard`**, **`flash_app`**, **`flash_notify`** *(+ TTS speech & `release_keys`)*, **`flash_watch`**, `flash_eval`, `flash_assert`, `flash_visual_diff`, `flash_batch_tabs` |
 
 ## MCP Prompts
 
@@ -71,7 +71,9 @@ Load plugins via config (`plugins.paths`) or `--plugin ./path/to/plugin.mjs`.
 
 - `flash-mcp serve [options]` — Start MCP server (stdio or HTTP; add `--watch` for config hot-reload)
 - `flash-mcp dashboard [--http-port 3848] [--url <url>]` — Open live screencast & action replay dashboard (also mounted at `/dashboard` in HTTP mode)
-- `flash-mcp doctor [--probe]` — Diagnose browsers, config sources, and run optional live launch probe
+- `flash-mcp doctor [--probe]` — Diagnose browsers, profiles, WinHelper, config, and run isolated headless probe
+- `flash-mcp pack-ext [--out file.zip]` — Package `extension/` into a distributable zip
+- `flash-mcp check-update` — Check latest release/tag on GitHub
 - `flash-mcp init [--force]` — Generate `flash-mcp.config.json` and print MCP client config snippet
 - `flash-mcp bench` — Run live latency & token-savings benchmark against a local fixture server
 

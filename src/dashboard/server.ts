@@ -6,6 +6,7 @@ import type { FlashConfigPatch } from '../config/schema.js';
 import { compileMacroToPlaywright } from '../macro/codegen.js';
 import type { MacroStep } from '../macro/schema.js';
 import type { FlashRuntime } from '../mcp/runtime.js';
+import { readRecentAuditEntries } from '../security/audit-log.js';
 import { FLASH_MCP_VERSION } from '../version.js';
 import { DASHBOARD_HTML } from './html.js';
 
@@ -31,6 +32,8 @@ export function buildDashboardState(runtime: FlashRuntime): Record<string, unkno
     macros: runtime.macros.list(),
     plugins: runtime.plugins.listPlugins(),
     originRules: runtime.config.originRules,
+    emergencyStop: runtime.emergencyStop,
+    watchCount: runtime.watches.list().length,
     config: runtime.config,
   };
 }
@@ -229,6 +232,65 @@ export async function handleDashboardRequest(
       await runtime.applyPreset(preset);
     }
     sendJson(200, { ok: true, profile: runtime.config.performance.profile, config: runtime.config });
+    return true;
+  }
+
+  if (p === '/dashboard/api/stop' && req.method === 'POST') {
+    await runtime.stopAll();
+    sendJson(200, { ok: true, emergencyStop: true });
+    return true;
+  }
+
+  if (p === '/dashboard/api/resume' && req.method === 'POST') {
+    runtime.resumeAll();
+    sendJson(200, { ok: true, emergencyStop: false });
+    return true;
+  }
+
+  if (p === '/dashboard/api/bridge' && req.method === 'GET') {
+    try {
+      const res = await fetch('http://127.0.0.1:3849/health', { signal: AbortSignal.timeout(500) });
+      const data = await res.json();
+      sendJson(200, { ok: true, bridge: data });
+    } catch {
+      sendJson(200, { ok: true, bridge: { ok: false, extensionConnected: false, extensions: [] } });
+    }
+    return true;
+  }
+
+  if (p === '/dashboard/api/recordings') {
+    try {
+      const clear = req.method === 'DELETE' || reqUrl.searchParams.get('clear') === '1';
+      const url = `http://127.0.0.1:3849/recordings${clear ? '?clear=1' : ''}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(800) });
+      const data = await res.json();
+      sendJson(200, data);
+    } catch {
+      sendJson(200, { ok: false, count: 0, steps: [] });
+    }
+    return true;
+  }
+
+  if (p === '/dashboard/api/recordings/save' && req.method === 'POST') {
+    try {
+      const body = (await readJson(req)) as { name?: string; steps?: MacroStep[] };
+      const safeName = String(body.name ?? `recorded-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '-');
+      const steps = Array.isArray(body.steps) ? body.steps : [];
+      if (steps.length === 0) {
+        sendJson(400, { ok: false, error: 'No steps to save' });
+        return true;
+      }
+      const saved = runtime.macros.save({ name: safeName, steps });
+      sendJson(200, { ok: true, macro: saved });
+    } catch (err) {
+      sendJson(400, { ok: false, error: (err as Error).message });
+    }
+    return true;
+  }
+
+  if (p === '/dashboard/api/audit-log' && req.method === 'GET') {
+    const limit = Number(reqUrl.searchParams.get('limit') ?? '40');
+    sendJson(200, { ok: true, entries: readRecentAuditEntries(limit) });
     return true;
   }
 

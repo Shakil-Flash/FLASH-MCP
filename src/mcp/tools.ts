@@ -1,10 +1,17 @@
 import { z } from 'zod';
 import { executeAction } from '../actions/interact.js';
+import { executeOsApp } from '../actions/os-app.js';
+import { executeOsClipboard } from '../actions/os-clipboard.js';
 import { executeOsKeyboard } from '../actions/os-keyboard.js';
 import { executeOsMouse } from '../actions/os-mouse.js';
+import { executeOsNotify, releaseAllModifierKeys } from '../actions/os-notify.js';
+import { executeOsOcr } from '../actions/os-ocr.js';
 import { executeOsScreen } from '../actions/os-screen.js';
 import { executeOsUi } from '../actions/os-ui.js';
 import { executeOsWindow } from '../actions/os-window.js';
+import { saveAuditHtmlReport } from '../diagnostics/html-report.js';
+import { deleteMockProfile, listMockProfiles, loadMockProfile, saveMockProfile } from '../network/mock-store.js';
+import { appendAuditLog, checkDesktopAppPolicy } from '../security/audit-log.js';
 import { waitForCondition } from '../actions/waiter.js';
 import { resolveEnabledTools } from '../config/defaults.js';
 import {
@@ -78,6 +85,7 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
         const start = performance.now();
         const cdpBefore = runtime.getCdpCallCount();
         try {
+          if (name !== 'flash_config' && name !== 'flash_debug') runtime.checkEmergencyStop();
           runtime.rateLimiter.check();
           runtime.resetIdleTimer();
           await runtime.plugins.runBeforeTool(name, rawArgs);
@@ -106,6 +114,15 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
             tokens: meta.tokens,
             timestamp: Date.now(),
           });
+          if (runtime.config.security.auditLog) {
+            appendAuditLog({
+              ts: new Date().toISOString(),
+              tool: name,
+              ok: true,
+              durationMs,
+              target: String(rawArgs.url ?? rawArgs.processName ?? rawArgs.title ?? rawArgs.name ?? rawArgs.target ?? url ?? ''),
+            });
+          }
           await runtime.plugins.runAfterTool(name, rawArgs, durationMs, true);
           return result;
         } catch (err) {
@@ -118,6 +135,15 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
             ok: false,
             timestamp: Date.now(),
           });
+          if (runtime.config.security.auditLog) {
+            appendAuditLog({
+              ts: new Date().toISOString(),
+              tool: name,
+              ok: false,
+              durationMs,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
           await runtime.plugins.runOnError(name, err instanceof Error ? err : new Error(String(err)));
           return formatError(err, name, durationMs);
         }
@@ -133,6 +159,7 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
       task: z.enum(['play_song', 'play_media', 'download', 'search_and_open', 'site_audit', 'deploy_check', 'human_handoff']),
       query: z.string().optional().describe('Song/drama/movie name or search query'),
       url: z.string().optional().describe('Direct URL to download, audit, check, or open'),
+      outputHtmlPath: z.string().optional().describe('Optional path to save standalone HTML report for site_audit'),
       expectedText: z.string().optional().describe('Optional text assertion for deploy_check'),
       target: z.string().optional().describe('Optional link/button selector to click for download'),
       newTab: z.boolean().default(true),
@@ -155,9 +182,16 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
       if (args.task === 'site_audit') {
         if (!args.url) throw new FlashError('INVALID_INPUT', 'site_audit requires `url`');
         const report = await runSiteAudit(runtime, tab, args.url);
+        let savedHtmlPath: string | undefined;
+        if (args.outputHtmlPath) {
+          const shot = await runtime.takeScreenshot(tab, { format: 'jpeg', quality: 68 }).catch(() => null);
+          savedHtmlPath = saveAuditHtmlReport(args.outputHtmlPath, report, {
+            desktopBase64: shot?.base64,
+          });
+        }
         return {
-          summary: `Site audit ${report.audit.score}/100 (A11y ${report.audit.a11yScore}, SEO ${report.audit.seoScore}, ${report.totalTransferKb} KB, ${report.placeholderLinks.length} placeholder link(s))`,
-          data: report,
+          summary: `Site audit ${report.audit.score}/100 (A11y ${report.audit.a11yScore}, SEO ${report.audit.seoScore}, ${report.totalTransferKb} KB, ${report.placeholderLinks.length} placeholder link(s))${savedHtmlPath ? ` -> ${savedHtmlPath}` : ''}`,
+          data: savedHtmlPath ? { ...report, htmlReportPath: savedHtmlPath } : report,
         };
       }
 
@@ -748,6 +782,7 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
     {
       format: z.enum(['png', 'jpeg', 'webp']).default('png'),
       quality: z.number().int().min(1).max(100).optional(),
+      compact: z.boolean().optional().describe('Token-saver mode: automatically uses JPEG quality 65 to shrink vision tokens ~70%'),
       fullPage: z.boolean().optional(),
       selector: z.string().optional(),
       annotate: z.boolean().optional().describe('Overlay numbered @eN ref badges for visual grounding'),
@@ -758,9 +793,11 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
     },
     async (args) => {
       const tab = await runtime.resolveTab(args.tabId);
+      const effFormat = args.compact ? 'jpeg' : args.format;
+      const effQuality = args.compact ? (args.quality ?? 65) : args.quality;
       const shot = await runtime.takeScreenshot(tab, {
-        format: args.format,
-        quality: args.quality,
+        format: effFormat,
+        quality: effQuality,
         fullPage: args.fullPage,
         selector: args.selector,
         annotate: args.annotate,
@@ -1003,7 +1040,19 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
     'flash_network',
     'Control browser network traffic via CDP Fetch: block resource categories (image/font/media/stylesheet/tracker), block URL globs, mock responses, or inject request headers.',
     {
-      action: z.enum(['block_categories', 'block_url', 'mock', 'headers', 'list_rules', 'remove_rule', 'clear_rules']),
+      action: z.enum([
+        'block_categories',
+        'block_url',
+        'mock',
+        'headers',
+        'list_rules',
+        'remove_rule',
+        'clear_rules',
+        'mock_save',
+        'mock_load',
+        'mock_list',
+        'mock_delete',
+      ]),
       categories: z.array(BlockCategorySchema).optional(),
       urlPattern: z.string().optional(),
       resourceTypes: z.array(z.string()).optional(),
@@ -1012,13 +1061,35 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
       contentType: z.string().optional(),
       headers: z.record(z.string()).optional(),
       ruleId: z.string().optional(),
+      name: z.string().optional().describe('Named persistent mock suite for mock_save/mock_load/mock_delete'),
       tabId: z.string().optional(),
     },
     async (args) => {
-      runtime.guard.checkReadOnly(`network:${args.action}`, args.action !== 'list_rules');
+      runtime.guard.checkReadOnly(`network:${args.action}`, args.action !== 'list_rules' && args.action !== 'mock_list');
+      if (args.action === 'mock_list') {
+        const list = listMockProfiles();
+        return { summary: `${list.length} saved mock suite(s)`, data: list };
+      }
+      if (args.action === 'mock_delete') {
+        if (!args.name) throw new FlashError('INVALID_INPUT', 'mock_delete requires `name`');
+        const ok = deleteMockProfile(args.name);
+        return { summary: ok ? `Deleted mock suite "${args.name}"` : `Mock suite "${args.name}" not found` };
+      }
       const tab = await runtime.resolveTab(args.tabId);
 
       switch (args.action) {
+        case 'mock_save': {
+          if (!args.name) throw new FlashError('INVALID_INPUT', 'mock_save requires `name`');
+          const rules = tab.networkRules.map(({ id: _id, ...rest }) => rest);
+          const saved = saveMockProfile(args.name, rules);
+          return { summary: `Saved mock suite "${saved.name}" (${saved.rules.length} rules)`, data: saved };
+        }
+        case 'mock_load': {
+          if (!args.name) throw new FlashError('INVALID_INPUT', 'mock_load requires `name`');
+          const prof = loadMockProfile(args.name);
+          for (const r of prof.rules) await addNetworkRule(tab, r);
+          return { summary: `Loaded mock suite "${prof.name}" (${prof.rules.length} rules)` };
+        }
         case 'list_rules':
           return {
             summary: `${tab.networkRules.length} rule(s), blocked categories: [${Array.from(tab.blockedCategories).join(', ')}]`,
@@ -1621,9 +1692,11 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
   // 16e. flash_window (native Windows window manager — gated by security.allowDesktopControl)
   register(
     'flash_window',
-    'List, inspect foreground, focus (with strict foreground verification), maximize, minimize, restore, move/resize, or close Windows desktop windows. Requires security.allowDesktopControl=true.',
+    'List, inspect foreground, focus (strict foreground verification), maximize, minimize, restore, move/resize, snap (left/right/quadrant/center), move_to_monitor, pin topmost, or close Windows desktop windows. Requires security.allowDesktopControl=true.',
     {
-      action: z.enum(['list', 'foreground', 'focus', 'maximize', 'minimize', 'restore', 'move_resize', 'close']).default('list'),
+      action: z
+        .enum(['list', 'foreground', 'focus', 'maximize', 'minimize', 'restore', 'move_resize', 'snap', 'move_to_monitor', 'topmost', 'close'])
+        .default('list'),
       hwnd: z.string().optional(),
       pid: z.number().int().optional(),
       processName: z.string().optional(),
@@ -1632,11 +1705,15 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
       y: z.number().int().optional(),
       width: z.number().int().optional(),
       height: z.number().int().optional(),
+      snap: z.enum(['left', 'right', 'top', 'bottom', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'center']).optional(),
+      monitorIndex: z.number().int().min(0).max(16).optional(),
+      topmost: z.boolean().optional(),
     },
     async (args) => {
       if (!runtime.config.security.allowDesktopControl) {
         throw new FlashError('SECURITY_BLOCKED', 'Desktop window control disabled by security.allowDesktopControl=false.');
       }
+      checkDesktopAppPolicy(args.processName ?? args.title, runtime.config.security);
       if (args.action !== 'list' && args.action !== 'foreground') {
         runtime.guard.checkReadOnly(`window:${args.action}`, true);
       }
@@ -1710,6 +1787,155 @@ export function registerAllTools(server: McpServer, runtime: FlashRuntime): stri
         extraText: res.formatted,
         data: res.formatted ? undefined : res.data,
       };
+    },
+  );
+
+  // 16h. flash_ocr (offline Windows 10/11 WinRT OCR returning text + exact screen bboxes)
+  register(
+    'flash_ocr',
+    'Run fast offline Windows OCR (Windows.Media.Ocr) on any monitor, window, cropped region, or base64 image — returning text lines plus clickable DPI-aware bounding boxes. Requires security.allowDesktopControl=true.',
+    {
+      monitorIndex: z.number().int().min(-1).max(16).optional(),
+      hwnd: z.string().optional(),
+      windowTitle: z.string().optional(),
+      processName: z.string().optional(),
+      x: z.number().int().optional(),
+      y: z.number().int().optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      imageBase64: z.string().optional(),
+      findText: z.string().optional().describe('Optional text query returning matching clickable center coordinates (cx, cy)'),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'OCR disabled by security.allowDesktopControl=false.');
+      }
+      checkDesktopAppPolicy(args.processName ?? args.windowTitle, runtime.config.security);
+      const res = await executeOsOcr(args);
+      return {
+        summary: `OCR read ${res.lineCount} line(s)${args.findText ? ` (${(res.matches ?? []).length} match(es))` : ''}`,
+        data: res,
+      };
+    },
+  );
+
+  // 16i. flash_clipboard (Windows clipboard read/write/clear)
+  register(
+    'flash_clipboard',
+    'Read or write text/HTML or check image state on the Windows clipboard (fast alternative to typing long blocks). Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['get_text', 'set_text', 'get_html', 'has_image', 'clear']).default('get_text'),
+      text: z.string().optional(),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Clipboard control disabled by security.allowDesktopControl=false.');
+      }
+      if (args.action === 'set_text' || args.action === 'clear') {
+        runtime.guard.checkReadOnly(`clipboard:${args.action}`, true);
+      }
+      const res = await executeOsClipboard(args);
+      return { summary: `Clipboard ${args.action} OK`, data: res };
+    },
+  );
+
+  // 16j. flash_app (discover & launch installed Win32 + UWP Store apps)
+  register(
+    'flash_app',
+    'List or launch installed Windows Start Menu and UWP Store apps (e.g. WhatsApp, Calculator, VS Code) without manual AppID lookup. Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['list', 'launch']).default('list'),
+      query: z.string().optional(),
+      name: z.string().optional(),
+      appId: z.string().optional(),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Desktop app launch disabled by security.allowDesktopControl=false.');
+      }
+      if (args.action === 'launch') {
+        checkDesktopAppPolicy(args.name ?? args.appId, runtime.config.security);
+        runtime.guard.checkReadOnly('app:launch', true);
+      }
+      const res = await executeOsApp(args);
+      return { summary: `App ${args.action} OK`, data: res };
+    },
+  );
+
+  // 16k. flash_notify (native Windows notification + optional TTS speech + emergency modifier release)
+  register(
+    'flash_notify',
+    'Show a native Windows toast/balloon notification (optionally spoken via Windows Speech Synthesis), or release stuck OS modifier keys (Ctrl/Alt/Shift/Win). Requires security.allowDesktopControl=true.',
+    {
+      action: z.enum(['notify', 'release_keys']).default('notify'),
+      title: z.string().optional(),
+      message: z.string().optional(),
+      durationMs: z.number().int().min(1000).max(15000).optional(),
+      speak: z.boolean().optional().describe('Read message aloud with Windows Speech Synthesis'),
+    },
+    async (args) => {
+      if (!runtime.config.security.allowDesktopControl) {
+        throw new FlashError('SECURITY_BLOCKED', 'Notifications disabled by security.allowDesktopControl=false.');
+      }
+      if (args.action === 'release_keys') {
+        const res = await releaseAllModifierKeys();
+        return { summary: 'Released all OS modifier keys', data: res };
+      }
+      const res = await executeOsNotify({
+        title: args.title,
+        message: args.message ?? 'Task complete',
+        durationMs: args.durationMs,
+        speak: args.speak,
+      });
+      return { summary: `Notification sent${args.speak ? ' (+ spoken)' : ''}`, data: res };
+    },
+  );
+
+  // 16l. flash_watch (background URL/text/window watcher with optional toast notification)
+  register(
+    'flash_watch',
+    'Create, list, manually check, or remove background monitors for HTTP status, page text, or desktop window titles (optional Windows toast alert on match).',
+    {
+      action: z.enum(['create', 'list', 'check', 'remove', 'clear']).default('list'),
+      id: z.string().optional(),
+      name: z.string().optional(),
+      kind: z.enum(['http_status', 'http_text', 'window_title']).optional(),
+      target: z.string().optional().describe('URL (for http_*) or title substring (for window_title)'),
+      expected: z.string().optional().describe('Expected status code or text match'),
+      intervalSec: z.number().int().min(5).max(3600).optional(),
+      notify: z.boolean().optional(),
+    },
+    async (args) => {
+      switch (args.action) {
+        case 'list':
+          return { summary: `${runtime.watches.list().length} active watch(es)`, data: runtime.watches.list() };
+        case 'create': {
+          if (!args.kind || !args.target) throw new FlashError('INVALID_INPUT', 'create requires `kind` and `target`');
+          const w = runtime.watches.create({
+            name: args.name ?? args.target.slice(0, 40),
+            kind: args.kind,
+            target: args.target,
+            expected: args.expected,
+            intervalSec: args.intervalSec ?? 30,
+            notify: args.notify !== false,
+          });
+          return { summary: `Created watch ${w.id} (${w.kind} every ${w.intervalSec}s)`, data: w };
+        }
+        case 'check': {
+          if (!args.id) throw new FlashError('INVALID_INPUT', 'check requires `id`');
+          const w = await runtime.watches.check(args.id);
+          if (!w) throw new FlashError('INVALID_INPUT', `Watch "${args.id}" not found`);
+          return { summary: `Watch ${w.id}: ${w.lastValue} (triggered=${w.triggered})`, data: w };
+        }
+        case 'remove': {
+          if (!args.id) throw new FlashError('INVALID_INPUT', 'remove requires `id`');
+          const ok = runtime.watches.remove(args.id);
+          return { summary: ok ? `Removed watch ${args.id}` : `Watch "${args.id}" not found` };
+        }
+        case 'clear':
+          runtime.watches.clearAll();
+          return { summary: 'Cleared all watches' };
+      }
     },
   );
 

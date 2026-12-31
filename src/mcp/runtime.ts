@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { releaseAllModifierKeys } from '../actions/os-notify.js';
 import { dismissBenignPopups } from '../actions/popups.js';
+import { WatchManager } from './watcher.js';
 import { waitForCondition } from '../actions/waiter.js';
 import {
   applyConfigPatch,
@@ -52,6 +54,8 @@ export class FlashRuntime {
   public readonly checkpoints = new CheckpointStore();
   public readonly macros: MacroStore;
   public readonly plugins: PluginManager;
+  public readonly watches = new WatchManager();
+  public emergencyStop = false;
   public readonly telemetry: TelemetryRecord[] = [];
   public readonly startedAt = Date.now();
   private idleTimer: NodeJS.Timeout | null = null;
@@ -474,7 +478,26 @@ export class FlashRuntime {
     return this.plugins.listPlugins().length;
   }
 
+  checkEmergencyStop(): void {
+    if (this.emergencyStop) {
+      throw new FlashError('ACTION_FAILED', 'FLASH MCP is paused by Emergency STOP. Click Resume in Dashboard to continue.');
+    }
+  }
+
+  async stopAll(): Promise<void> {
+    this.emergencyStop = true;
+    this.watches.clearAll();
+    if (process.platform === 'win32' && this.config.security.allowDesktopControl) {
+      await releaseAllModifierKeys().catch(() => undefined);
+    }
+  }
+
+  resumeAll(): void {
+    this.emergencyStop = false;
+  }
+
   async shutdown(): Promise<void> {
+    this.watches.clearAll();
     if (this.configWatcher) {
       this.configWatcher.close();
       this.configWatcher = null;

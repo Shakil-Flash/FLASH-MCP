@@ -36,7 +36,13 @@ export interface MacroStep {
     | 'set_var'
     | 'if'
     | 'repeat'
-    | 'for_each';
+    | 'for_each'
+    | 'os_window'
+    | 'os_mouse'
+    | 'os_keyboard'
+    | 'os_clipboard'
+    | 'os_app'
+    | 'os_notify';
   target?: string;
   toTarget?: string;
   url?: string;
@@ -102,6 +108,12 @@ export const MacroStepSchema: z.ZodType<MacroStep> = z.lazy(() =>
       'if',
       'repeat',
       'for_each',
+      'os_window',
+      'os_mouse',
+      'os_keyboard',
+      'os_clipboard',
+      'os_app',
+      'os_notify',
     ]),
     target: z.string().optional(),
     toTarget: z.string().optional(),
@@ -173,6 +185,12 @@ export const MacroStepToolSchema = z.object({
     'if',
     'repeat',
     'for_each',
+    'os_window',
+    'os_mouse',
+    'os_keyboard',
+    'os_clipboard',
+    'os_app',
+    'os_notify',
   ]),
   target: z.string().optional(),
   toTarget: z.string().optional(),

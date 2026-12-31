@@ -136,7 +136,9 @@ Usage:
   flash-mcp [serve] [options]    Start MCP server (default: stdio)
   flash-mcp bridge [options]     Start Chrome Extension WebSocket bridge (:3849)
   flash-mcp dashboard [options]  Open live screencast & action replay dashboard
-  flash-mcp doctor [--probe]     Check browsers, config, and environment
+  flash-mcp doctor [--probe]     Check browsers, profiles, WinHelper, and config
+  flash-mcp pack-ext [out.zip]   Bundle extension/ into a distributable zip
+  flash-mcp check-update         Check latest release tag on GitHub
   flash-mcp init [--force]       Create flash-mcp.config.json and print MCP snippet
   flash-mcp bench                Run live local browser latency & token benchmark
 
@@ -215,7 +217,12 @@ async function runDoctor(flags: ParsedArgs['flags']): Promise<void> {
 
   if (flags.probe === true && browsers.length > 0) {
     const start = performance.now();
-    const runtime = new FlashRuntime(config, createLogger({ level: 'silent' }));
+    // Always probe in an isolated headless launch so we never hijack a user's attached tab
+    const isolated = loadConfig({
+      ignoreFiles: true,
+      overrides: { browser: { mode: 'launch', headless: true }, logging: { level: 'silent' } },
+    }).config;
+    const runtime = new FlashRuntime(isolated, createLogger({ level: 'silent' }));
     try {
       const tab = await runtime.tabs.ensureActiveTab();
       await runtime.navigate(tab, 'data:text/html,<h1>FLASH</h1><button id="b">Go</button>');
@@ -413,6 +420,46 @@ async function main(): Promise<void> {
     case 'doctor':
       await runDoctor(flags);
       return;
+    case 'pack-ext': {
+      const extDir = path.resolve(process.cwd(), 'extension');
+      const outZip = path.resolve(process.cwd(), strFlag(flags, 'out') ?? `flash-mcp-extension-v${FLASH_MCP_VERSION}.zip`);
+      if (process.platform === 'win32') {
+        const { execFileSync } = await import('node:child_process');
+        execFileSync(
+          'powershell.exe',
+          ['-NoProfile', '-Command', `Compress-Archive -Path '${extDir}\\*' -DestinationPath '${outZip}' -Force`],
+          { stdio: 'inherit' },
+        );
+      } else {
+        const { execFileSync } = await import('node:child_process');
+        execFileSync('zip', ['-r', outZip, '.'], { cwd: extDir, stdio: 'inherit' });
+      }
+      process.stdout.write(`Packed extension to ${outZip}\n`);
+      return;
+    }
+    case 'check-update': {
+      try {
+        const res = await fetch('https://api.github.com/repos/Shakil-Flash/FLASH-MCP/releases/latest', {
+          signal: AbortSignal.timeout(5000),
+          headers: { 'user-agent': 'flash-mcp-cli' },
+        });
+        if (!res.ok) {
+          const tagsRes = await fetch('https://api.github.com/repos/Shakil-Flash/FLASH-MCP/tags', {
+            signal: AbortSignal.timeout(5000),
+            headers: { 'user-agent': 'flash-mcp-cli' },
+          });
+          const tags = tagsRes.ok ? ((await tagsRes.json()) as Array<{ name: string }>) : [];
+          const latest = tags[0]?.name ?? `v${FLASH_MCP_VERSION}`;
+          process.stdout.write(`Current: v${FLASH_MCP_VERSION} · Latest tag: ${latest}\n`);
+          return;
+        }
+        const rel = (await res.json()) as { tag_name?: string; html_url?: string };
+        process.stdout.write(`Current: v${FLASH_MCP_VERSION} · Latest release: ${rel.tag_name} (${rel.html_url})\n`);
+      } catch (err) {
+        process.stdout.write(`Could not check updates: ${(err as Error).message}\n`);
+      }
+      return;
+    }
     case 'init':
       runInit(flags);
       return;

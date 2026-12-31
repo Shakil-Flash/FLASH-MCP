@@ -1,6 +1,28 @@
 import { winInputHelper } from './win-helper.js';
 
-export type OsWindowAction = 'list' | 'foreground' | 'focus' | 'maximize' | 'minimize' | 'restore' | 'move_resize' | 'close';
+export type OsWindowAction =
+  | 'list'
+  | 'foreground'
+  | 'focus'
+  | 'maximize'
+  | 'minimize'
+  | 'restore'
+  | 'move_resize'
+  | 'snap'
+  | 'move_to_monitor'
+  | 'topmost'
+  | 'close';
+
+export type OsWindowSnap =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'top_left'
+  | 'top_right'
+  | 'bottom_left'
+  | 'bottom_right'
+  | 'center';
 
 export interface OsWindowInfo {
   hwnd: string;
@@ -23,6 +45,9 @@ export interface OsWindowInput {
   y?: number;
   width?: number;
   height?: number;
+  snap?: OsWindowSnap;
+  monitorIndex?: number;
+  topmost?: boolean;
 }
 
 export function matchWindowCandidate(
@@ -58,5 +83,8 @@ export async function executeOsWindow(input: OsWindowInput): Promise<Record<stri
     y: input.y,
     width: input.width,
     height: input.height,
+    snap: input.snap,
+    monitorIndex: input.monitorIndex,
+    topmost: input.topmost,
   });
 }

@@ -4,7 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { FlashError } from '../utils/errors.js';
 
-export type WinOp = 'mouse' | 'keyboard' | 'window' | 'screen' | 'uia' | 'dpapi' | 'ping';
+export type WinOp =
+  | 'mouse'
+  | 'keyboard'
+  | 'window'
+  | 'screen'
+  | 'uia'
+  | 'dpapi'
+  | 'ocr'
+  | 'clipboard'
+  | 'app'
+  | 'notify'
+  | 'release_keys'
+  | 'ping';
 
 // Typed, allowlisted Win32 + UIA + DPAPI daemon script.
 // Uses Per-Monitor DPI Awareness v2 and strict op dispatch (zero Invoke-Expression!).
@@ -60,6 +72,7 @@ public static class FlashWin {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
@@ -194,6 +207,14 @@ public static class FlashWin {
     byte[] ent = string.IsNullOrEmpty(entropyB64) ? null : Convert.FromBase64String(entropyB64);
     byte[] enc = ProtectedData.Protect(raw, ent, DataProtectionScope.CurrentUser);
     return Convert.ToBase64String(enc);
+  }
+
+  public static void ReleaseAllModifiers() {
+    ushort[] mods = new ushort[] { 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x10, 0xA0, 0xA1, 0x5B, 0x5C };
+    int sz = Marshal.SizeOf(typeof(INPUT));
+    var list = new List<INPUT>(mods.Length);
+    foreach (var vk in mods) list.Add(MakeVk(vk, true));
+    SendInput((uint)list.Count, list.ToArray(), sz);
   }
 
   public static string UnprotectDpapi(string dataB64, string entropyB64) {
@@ -381,6 +402,49 @@ function Handle-Window($p) {
       return @{ ok = $true; rect = @{ x = $x; y = $y; w = $w; h = $ht } }
     }
     "close" { [FlashWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; return @{ ok = $true; closed = $true } }
+    "topmost" {
+      $after = if ($p.topmost) { [IntPtr](-1) } else { [IntPtr](-2) }
+      [FlashWin]::SetWindowPos($h, $after, 0, 0, 0, 0, 0x0003) | Out-Null
+      return @{ ok = $true; topmost = [bool]$p.topmost }
+    }
+    "move_to_monitor" {
+      $screens = [System.Windows.Forms.Screen]::AllScreens
+      $idx = [int]$p.monitorIndex
+      if ($idx -lt 0 -or $idx -ge $screens.Length) { $idx = 0 }
+      $area = $screens[$idx].WorkingArea
+      $r = New-Object FlashWin+RECT
+      [FlashWin]::GetWindowRect($h, [ref]$r) | Out-Null
+      $w = [Math]::Min($area.Width, [Math]::Max(300, $r.R - $r.L))
+      $ht = [Math]::Min($area.Height, [Math]::Max(200, $r.B - $r.T))
+      [FlashWin]::ShowWindow($h, 9) | Out-Null
+      [FlashWin]::MoveWindow($h, $area.X, $area.Y, $w, $ht, $true) | Out-Null
+      return @{ ok = $true; monitorIndex = $idx; rect = @{ x = $area.X; y = $area.Y; w = $w; h = $ht } }
+    }
+    "snap" {
+      $screens = [System.Windows.Forms.Screen]::AllScreens
+      $sc = if ($null -ne $p.monitorIndex -and [int]$p.monitorIndex -ge 0 -and [int]$p.monitorIndex -lt $screens.Length) {
+        $screens[[int]$p.monitorIndex]
+      } else {
+        [System.Windows.Forms.Screen]::FromHandle($h)
+      }
+      $a = $sc.WorkingArea
+      $hw = [int]($a.Width / 2); $hh = [int]($a.Height / 2)
+      $x = $a.X; $y = $a.Y; $w = $a.Width; $ht = $a.Height
+      switch ([string]$p.snap) {
+        "left"         { $w = $hw }
+        "right"        { $x = $a.X + $hw; $w = $hw }
+        "top"          { $ht = $hh }
+        "bottom"       { $y = $a.Y + $hh; $ht = $hh }
+        "top_left"     { $w = $hw; $ht = $hh }
+        "top_right"    { $x = $a.X + $hw; $w = $hw; $ht = $hh }
+        "bottom_left"  { $y = $a.Y + $hh; $w = $hw; $ht = $hh }
+        "bottom_right" { $x = $a.X + $hw; $y = $a.Y + $hh; $w = $hw; $ht = $hh }
+        "center"       { $w = [int]($a.Width * 0.78); $ht = [int]($a.Height * 0.82); $x = $a.X + [int](($a.Width - $w) / 2); $y = $a.Y + [int](($a.Height - $ht) / 2) }
+      }
+      [FlashWin]::ShowWindow($h, 9) | Out-Null
+      [FlashWin]::MoveWindow($h, $x, $y, $w, $ht, $true) | Out-Null
+      return @{ ok = $true; snap = [string]$p.snap; rect = @{ x = $x; y = $y; w = $w; h = $ht } }
+    }
   }
   throw "Unsupported window action: $act"
 }
@@ -548,6 +612,146 @@ function Handle-Uia($p) {
   throw "Unsupported UIA action: $act"
 }
 
+function Handle-Ocr($p) {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
+  $asTaskMethod = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
+  })[0]
+  $awaitOp = {
+    param($op, $resultType)
+    $netTask = $asTaskMethod.MakeGenericMethod($resultType).Invoke($null, @($op))
+    $netTask.Wait(-1) | Out-Null
+    return $netTask.Result
+  }
+
+  $originX = 0; $originY = 0; $scaleX = 1.0; $scaleY = 1.0
+  $pngBytes = $null
+  if ($p.imageBase64) {
+    $pngBytes = [System.Convert]::FromBase64String([string]$p.imageBase64)
+  } else {
+    $cap = Handle-Screen @{
+      action = "capture"
+      monitorIndex = $p.monitorIndex
+      hwnd = $p.hwnd
+      windowTitle = $p.windowTitle
+      processName = $p.processName
+      x = $p.x; y = $p.y; width = $p.width; height = $p.height
+      format = "png"
+    }
+    $pngBytes = [System.Convert]::FromBase64String([string]$cap.base64)
+    $originX = [int]$cap.originX; $originY = [int]$cap.originY
+    $scaleX = [double]$cap.scaleX; $scaleY = [double]$cap.scaleY
+  }
+
+  $mem = New-Object System.IO.MemoryStream (,$pngBytes)
+  $ras = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($mem)
+  try {
+    $dec = & $awaitOp ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $sb = & $awaitOp ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if ($null -eq $engine) {
+      $lang = New-Object Windows.Globalization.Language("en-US")
+      $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+    }
+    if ($null -eq $engine) { throw "Windows OCR engine unavailable (no language pack installed)" }
+    $ocrRes = & $awaitOp ($engine.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+    $lines = New-Object System.Collections.ArrayList
+    foreach ($ln in $ocrRes.Lines) {
+      $words = @()
+      $minX = [double]::MaxValue; $minY = [double]::MaxValue; $maxX = 0.0; $maxY = 0.0
+      foreach ($wd in $ln.Words) {
+        $br = $wd.BoundingRect
+        $wx = [int][Math]::Round($originX + $br.X * $scaleX)
+        $wy = [int][Math]::Round($originY + $br.Y * $scaleY)
+        $ww = [int][Math]::Round($br.Width * $scaleX)
+        $wh = [int][Math]::Round($br.Height * $scaleY)
+        if ($br.X -lt $minX) { $minX = $br.X }
+        if ($br.Y -lt $minY) { $minY = $br.Y }
+        if (($br.X + $br.Width) -gt $maxX) { $maxX = $br.X + $br.Width }
+        if (($br.Y + $br.Height) -gt $maxY) { $maxY = $br.Y + $br.Height }
+        $words += @{ text = $wd.Text; rect = @{ x = $wx; y = $wy; w = $ww; h = $wh } }
+      }
+      $lr = if ($words.Count -gt 0) {
+        @{
+          x = [int][Math]::Round($originX + $minX * $scaleX)
+          y = [int][Math]::Round($originY + $minY * $scaleY)
+          w = [int][Math]::Round(($maxX - $minX) * $scaleX)
+          h = [int][Math]::Round(($maxY - $minY) * $scaleY)
+        }
+      } else { @{ x = $originX; y = $originY; w = 0; h = 0 } }
+      [void]$lines.Add(@{ text = $ln.Text; rect = $lr; words = $words })
+    }
+    return @{ ok = $true; text = $ocrRes.Text; lineCount = $lines.Count; lines = $lines.ToArray() }
+  } finally {
+    $ras.Dispose()
+    $mem.Dispose()
+  }
+}
+
+function Handle-Clipboard($p) {
+  switch ([string]$p.action) {
+    "get_text" { return @{ ok = $true; text = [System.Windows.Forms.Clipboard]::GetText() } }
+    "set_text" {
+      $txt = [string]$p.text
+      if ($txt.Length -eq 0) { [System.Windows.Forms.Clipboard]::Clear() }
+      else { [System.Windows.Forms.Clipboard]::SetText($txt) }
+      return @{ ok = $true; chars = $txt.Length }
+    }
+    "get_html" { return @{ ok = $true; html = [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::Html) } }
+    "has_image" { return @{ ok = $true; hasImage = [System.Windows.Forms.Clipboard]::ContainsImage() } }
+    "clear" { [System.Windows.Forms.Clipboard]::Clear(); return @{ ok = $true; cleared = $true } }
+  }
+  throw "Unsupported clipboard action: $($p.action)"
+}
+
+function Handle-App($p) {
+  $act = [string]$p.action
+  if ($act -eq "list") {
+    $q = if ($p.query) { ([string]$p.query).ToLower() } else { "" }
+    $apps = Get-StartApps | Where-Object { -not $q -or $_.Name.ToLower().Contains($q) -or $_.AppID.ToLower().Contains($q) } | Sort-Object Name | Select-Object -First 80
+    $arr = @($apps | ForEach-Object { @{ name = $_.Name; appId = $_.AppID } })
+    return @{ ok = $true; apps = $arr }
+  }
+  if ($act -eq "launch") {
+    $appId = [string]$p.appId
+    $name = [string]$p.name
+    if (-not $appId -and $name) {
+      $q = $name.ToLower()
+      $match = Get-StartApps | Where-Object { $_.Name.ToLower() -eq $q } | Select-Object -First 1
+      if (-not $match) { $match = Get-StartApps | Where-Object { $_.Name.ToLower().Contains($q) } | Select-Object -First 1 }
+      if ($match) { $appId = $match.AppID; $name = $match.Name }
+    }
+    if (-not $appId) { throw "App not found: $name" }
+    Start-Process "explorer.exe" -ArgumentList ("shell:AppsFolder\\" + $appId) | Out-Null
+    return @{ ok = $true; launched = $true; name = $name; appId = $appId }
+  }
+  throw "Unsupported app action: $act"
+}
+
+function Handle-Notify($p) {
+  $title = if ($p.title) { [string]$p.title } else { "FLASH MCP" }
+  $msg = if ($p.message) { [string]$p.message } else { "Task complete" }
+  if ($p.speak) {
+    try {
+      Add-Type -AssemblyName System.Speech
+      $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+      $synth.SpeakAsync($msg) | Out-Null
+    } catch {}
+  }
+  $n = New-Object System.Windows.Forms.NotifyIcon
+  $n.Icon = [System.Drawing.SystemIcons]::Information
+  $n.BalloonTipTitle = $title
+  $n.BalloonTipText = $msg
+  $n.Visible = $true
+  $n.ShowBalloonTip([Math]::Max(1500, [Math]::Min(10000, [int](if ($p.durationMs) { $p.durationMs } else { 4000 }))))
+  Start-Sleep -Milliseconds 150
+  $n.Dispose()
+  return @{ ok = $true; notified = $true; spoken = [bool]$p.speak; title = $title }
+}
+
 [Console]::Out.WriteLine("__FLASH_READY__")
 [Console]::Out.Flush()
 while (($line = [Console]::In.ReadLine()) -ne $null) {
@@ -560,13 +764,18 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     $json = if ($b64) { [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64)) } else { "{}" }
     $payload = ConvertFrom-Json -InputObject $json
     $res = switch ($op) {
-      "ping"     { @{ ok = $true; dpiAware = $true } }
-      "mouse"    { Handle-Mouse $payload }
-      "keyboard" { Handle-Keyboard $payload }
-      "window"   { Handle-Window $payload }
-      "screen"   { Handle-Screen $payload }
-      "uia"      { Handle-Uia $payload }
-      "dpapi"    {
+      "ping"         { @{ ok = $true; dpiAware = $true; version = "2.1.0" } }
+      "mouse"        { Handle-Mouse $payload }
+      "keyboard"     { Handle-Keyboard $payload }
+      "window"       { Handle-Window $payload }
+      "screen"       { Handle-Screen $payload }
+      "uia"          { Handle-Uia $payload }
+      "ocr"          { Handle-Ocr $payload }
+      "clipboard"    { Handle-Clipboard $payload }
+      "app"          { Handle-App $payload }
+      "notify"       { Handle-Notify $payload }
+      "release_keys" { [FlashWin]::ReleaseAllModifiers(); @{ ok = $true; released = $true } }
+      "dpapi"        {
         if ($payload.action -eq "protect") { @{ dataB64 = [FlashWin]::ProtectDpapi([string]$payload.dataB64, [string]$payload.entropyB64) } }
         elseif ($payload.action -eq "unprotect") { @{ dataB64 = [FlashWin]::UnprotectDpapi([string]$payload.dataB64, [string]$payload.entropyB64) } }
         else { throw "Unsupported dpapi action: $($payload.action)" }
@@ -607,7 +816,7 @@ class WinHelperDaemon {
 
     this.buf = '';
     const scriptDir = path.join(os.homedir(), '.flash-mcp');
-    const scriptPath = path.join(scriptDir, 'win-helper-v2.ps1');
+    const scriptPath = path.join(scriptDir, 'win-helper-v2.1.ps1');
     fs.mkdirSync(scriptDir, { recursive: true });
     if (!fs.existsSync(scriptPath) || fs.readFileSync(scriptPath, 'utf8') !== BOOTSTRAP_SCRIPT) {
       fs.writeFileSync(scriptPath, BOOTSTRAP_SCRIPT, 'utf8');

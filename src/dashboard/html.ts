@@ -151,7 +151,9 @@ export const DASHBOARD_HTML = `<!doctype html>
   </div>
   <nav class="nav">
     <button class="active" data-view="live">Live</button>
+    <button data-view="macros">Macros</button>
     <button data-view="settings">Settings</button>
+    <button id="btnStop" style="border-color:rgba(248,113,113,.5);color:#fca5a5" title="Emergency Stop & release stuck keys">STOP</button>
   </nav>
 </header>
 
@@ -196,6 +198,41 @@ export const DASHBOARD_HTML = `<!doctype html>
           <div class="empty">No actions yet</div>
         </div>
       </div>
+      <div class="card">
+        <div class="card-hd">
+          <span>Connected Profiles</span>
+          <button id="btnRefreshBridge" style="padding:4px 10px;font-size:12px">Refresh</button>
+        </div>
+        <div class="packs" id="extProfiles"><span class="muted">Checking bridge…</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MACROS & RECORDINGS STUDIO -->
+  <section id="view-macros" class="view">
+    <div class="settings-stack" style="max-width:920px">
+      <div class="card">
+        <div class="card-hd">
+          <span>Extension Recordings</span>
+          <div style="display:flex;gap:8px">
+            <button id="btnLoadRec" style="padding:4px 10px;font-size:12px">Refresh</button>
+            <button id="btnClearRec" style="padding:4px 10px;font-size:12px">Clear</button>
+          </div>
+        </div>
+        <div class="feed" id="recList" style="max-height:260px"><div class="empty">Click "● Record" in the Chrome/Brave extension popup to record steps</div></div>
+        <div class="adv-actions" style="justify-content:space-between;align-items:center">
+          <input id="macroName" placeholder="macro-name" style="background:#070a10;border:1px solid var(--border);color:var(--text);padding:7px 10px;border-radius:8px;font:13px var(--mono)">
+          <button id="btnSaveRec" class="primary">Save as Macro</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><span>Saved Macros</span></div>
+        <div class="feed" id="macroList" style="max-height:260px"><div class="empty">No saved macros yet</div></div>
+      </div>
+      <details>
+        <summary>Playwright Export Preview ▾</summary>
+        <textarea id="pwCode" readonly></textarea>
+      </details>
     </div>
   </section>
 
@@ -329,8 +366,74 @@ document.querySelectorAll('[data-view]').forEach((btn) => {
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
     $('view-' + btn.dataset.view).classList.add('active');
     if (btn.dataset.view === 'settings') loadSettings();
+    if (btn.dataset.view === 'macros') loadMacros();
   });
 });
+
+let lastRecSteps = [];
+async function loadBridgeProfiles() {
+  try {
+    const r = await (await fetch('/dashboard/api/bridge')).json();
+    const exts = r.bridge?.extensions || [];
+    $('extProfiles').innerHTML = exts.length
+      ? exts.map((e) => '<span class="badge ok">' + esc(e.browserBrand) + ': ' + esc(e.profileLabel) + ' (' + e.tabCount + ')</span>').join(' ')
+      : '<span class="empty" style="padding:4px">No extension connected</span>';
+  } catch {}
+}
+
+async function loadMacros() {
+  try {
+    const rec = await (await fetch('/dashboard/api/recordings')).json();
+    lastRecSteps = rec.steps || [];
+    $('recList').innerHTML = lastRecSteps.length
+      ? lastRecSteps.map((s, i) => '<div class="item"><span class="badge ok">' + (i + 1) + '</span><span class="grow">' + esc(s.op) + ' ' + esc(s.target || s.url || '') + ' ' + esc(s.value || '') + '</span></div>').join('')
+      : '<div class="empty">No recorded steps yet</div>';
+  } catch {}
+  try {
+    const st = await (await fetch('/dashboard/api/state')).json();
+    const ms = st.macros || [];
+    $('macroList').innerHTML = ms.length
+      ? ms.map((m) => '<div class="item"><span class="grow">' + esc(m.name) + ' (' + (m.steps?.length || 0) + ' steps)</span><button onclick="exportPw(\\'' + esc(m.name) + '\\')" style="padding:4px 10px;font-size:12px">Playwright</button></div>').join('')
+      : '<div class="empty">No saved macros yet</div>';
+  } catch {}
+}
+
+window.exportPw = async (name) => {
+  const res = await (await fetch('/dashboard/api/playwright?name=' + encodeURIComponent(name))).json();
+  $('pwCode').value = res.code || '';
+  document.querySelector('#view-macros details').open = true;
+  toast('Exported ' + name + ' to Playwright');
+};
+
+$('btnRefreshBridge').addEventListener('click', loadBridgeProfiles);
+$('btnLoadRec').addEventListener('click', loadMacros);
+$('btnClearRec').addEventListener('click', async () => {
+  await fetch('/dashboard/api/recordings?clear=1', { method: 'DELETE' });
+  loadMacros();
+  toast('Cleared recordings');
+});
+$('btnSaveRec').addEventListener('click', async () => {
+  const name = ($('macroName').value || '').trim() || ('macro-' + Date.now());
+  const res = await (await fetch('/dashboard/api/recordings/save', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, steps: lastRecSteps }),
+  })).json();
+  if (!res.ok) { toast(res.error || 'Save failed', true); return; }
+  toast('Saved macro: ' + name);
+  loadMacros();
+});
+
+let isStopped = false;
+$('btnStop').addEventListener('click', async () => {
+  const url = isStopped ? '/dashboard/api/resume' : '/dashboard/api/stop';
+  const res = await (await fetch(url, { method: 'POST' })).json();
+  isStopped = Boolean(res.emergencyStop);
+  $('btnStop').textContent = isStopped ? 'RESUME' : 'STOP';
+  $('btnStop').style.background = isStopped ? 'rgba(248,113,113,.25)' : '';
+  toast(isStopped ? 'Emergency STOP active (keys released)' : 'Resumed FLASH MCP', isStopped);
+});
+loadBridgeProfiles();
 
 // Mode cards
 document.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -475,7 +578,12 @@ $('btnApplyRaw').addEventListener('click', async () => {
 
 function applyState(s) {
   $('connDot').classList.toggle('live', s.connected);
-  $('kStatus').textContent = s.connected ? 'Connected' : 'Standby';
+  $('kStatus').textContent = s.emergencyStop ? 'PAUSED' : (s.connected ? 'Connected' : 'Standby');
+  if (typeof s.emergencyStop === 'boolean') {
+    isStopped = s.emergencyStop;
+    $('btnStop').textContent = isStopped ? 'RESUME' : 'STOP';
+    $('btnStop').style.background = isStopped ? 'rgba(248,113,113,.25)' : '';
+  }
   $('kSpeed').textContent = (s.telemetry.avgLatencyMs || 0) + ' ms';
   $('modeBadge').textContent = s.profile === 'balanced' ? 'AUTO' : String(s.profile || 'AUTO').toUpperCase();
   const title = s.tabs?.[0]?.title || s.activeUrl || 'about:blank';

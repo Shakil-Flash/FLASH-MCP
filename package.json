@@ -1,6 +1,6 @@
 {
   "name": "flash-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Ultra-fast, deeply customizable, CDP-first Browser + Native Windows Desktop MCP server for AI agents.",
   "repository": {
     "type": "git",
